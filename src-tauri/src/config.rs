@@ -16,6 +16,8 @@ pub struct Config {
     pub mail_address: String,
     /// UP-1: look for a new release on GitHub 15 s after start and every 24 h.
     pub check_updates: bool,
+    /// Look: "subtle" or "bold" (see `theme`). Applies live to both windows.
+    pub theme: String,
 }
 
 impl Default for Config {
@@ -28,8 +30,14 @@ impl Default for Config {
             modules: BTreeMap::from([("clipboard".into(), true), ("timers".into(), true), ("mail".into(), true), ("media".into(), true)]),
             mail_address: String::new(),
             check_updates: true,
+            theme: "subtle".into(),
         }
     }
+}
+
+/// A known look, else the default one (a hand-edited config.toml can hold anything).
+pub fn theme(t: &str) -> String {
+    if t == "bold" { "bold".into() } else { "subtle".into() }
 }
 
 impl Config {
@@ -69,4 +77,18 @@ pub fn load() -> Config {
 pub fn save(c: &Config) -> Result<(), String> {
     let s = toml::to_string_pretty(c).map_err(|e| e.to_string())?;
     std::fs::write(path(), s).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_defaults_to_subtle() {
+        let c: Config = toml::from_str("history_limit = 10").unwrap();
+        assert_eq!(c.theme, "subtle", "an older config.toml without a theme");
+        assert_eq!(toml::from_str::<Config>("theme = \"bold\"").unwrap().theme, "bold");
+        assert_eq!(theme("neon"), "subtle");
+        assert_eq!(theme("bold"), "bold");
+    }
 }

@@ -20,11 +20,19 @@ Local-only, starts fast, ~0% CPU idle. UI language: English.
 | **Main window** (~900×560, normal resizable window) | Tray double-click, "Open Toolbelt" in tray menu / flyout | Full UI per module. Clipboard: left sidebar (Recent, Pinned, Collections), table (Title, Type, Date/time relative), search, preview pane. Columns are separated by draggable splitters (UI-2); the app sidebar collapses to an icon rail (UI-1). |
 | **Tray menu** (right-click) | — | Open, Settings, Keep awake ✓, Start with Windows ✓, Quit |
 
-Look: dark panel, cards with a colored left accent bar. Accent semantics everywhere:
-green = OK/new, amber = running/pending, red = alert/error, grey = idle. Animations ≤120 ms.
-Selection (2026-12-06, v0.3) is a plain background (`--card-sel`), never an accent bar: the Clipboard page's table rows have
-no bar, and the flyout's clip rows keep a grey bar with no green "newest" mark (it read as the selection). Bars keep their
-state meaning on cards (now playing, timers, codes, the converter result).
+Look (v0.4, mockup `design/pretty-mockup.html`): dark glass. Two themes, picked in Settings → Appearance (UI-3), are token sets
+in `src/app.css` on `<html data-theme>`, never forked components: **Subtle** (default; faint green/violet corner tints, light
+translucent cards) and **Bold** (a CSS mesh gradient, darker cards with a hairline, a glow of the cover's colors under the media
+cover). Windows 11 gives the flyout Acrylic (with rounded window corners) and the main window dark Mica; the page is then
+translucent (`data-glass`). On Windows 10 or with "Transparency effects" off it stays opaque. Body text keeps WCAG AA contrast.
+No accent bars or dots, anywhere (v0.4): state reads from the key value's text color (timer digits amber, an error red, a
+conversion's green glyph), small Lucide icons and the beam. Color semantics: green = OK/new, amber = running/pending,
+red = alert/error, grey/muted = idle. Selection is a plain background (`--card-sel`).
+**Border beam** (`.beam` in `app.css`): a soft white light running around an item's border, only for time-related state: a
+verification code while it is valid (flyout tile, Overview "Latest code", Codes page), a timer in its last 60 s, a fired timer or
+alarm until it is dismissed. It runs only while its window is shown (NF-1) and is a static faint border under
+`prefers-reduced-motion`. Motion: changed timer digits slide in; the flyout's first clip rows slide in once per open (≤ 200 ms);
+other animations ≤ 120 ms.
 
 ## Icons (agreed 2026-12-05)
 
@@ -34,7 +42,7 @@ state meaning on cards (now playing, timers, codes, the converter result).
 - **Tray variants:** white glyph for a dark taskbar, black glyph for a light one. Switch when the Windows theme changes.
 - **Tray status dot** (bottom-right, outlined in the taskbar color): none = idle, green = new verification code, amber = timer running, red = alarm fired / alert. Highest severity wins.
 - **Sources:** `design/mark.svg` (master) and `scripts/icons.mjs` (per-size pixel grids); `pnpm icons` regenerates the app icons, `src-tauri/icons/tray/*` and `design/contact-sheet.png`.
-- **In-app glyphs: Lucide** (ISC licence) only, single color (`currentColor`). Color comes only from the accent semantics. No third-party brand logos.
+- **In-app glyphs: Lucide** (ISC licence) only, single color (`currentColor`). Color comes only from the state semantics (Look). No third-party brand logos.
 
 ## Requirements
 
@@ -65,6 +73,12 @@ state meaning on cards (now playing, timers, codes, the converter result).
 ### Media (M4)
 - **MD-1** Now-playing strip via Windows SMTC (works for YTM in browser): title, artist, play/pause, next, previous.
 - **MD-2** (v0.3) The Media page lists every SMTC session (`GetSessions`), the current one first, each with cover, title, artist, app, progress and its own play/pause/previous/next. Session id = source app id, plus `#2`, `#3`… for further sessions of the same app (in SMTC order). Every session has its own event handlers; `SessionsChanged` drops them all and subscribes the new set (covers of gone sessions are forgotten). Events: `media-changed` (current session, flyout and Overview as before) and `media-sessions-changed` (all). Commands `media_sessions`, `media_control(id, action)`; the current-session commands stay.
+- **MD-3** (v0.4) Seek: the progress bar (Media page, Overview, flyout) is a slider when the session's `can_seek` is true: the
+  player reports position control enabled (`IsPlaybackPositionEnabled`) and a non-zero duration, and it is **not a browser**.
+  Click or drag; the hover/drag time shows above it; `media_seek(id, position_ms)` (`TryChangePlaybackPositionAsync`, re-checking
+  both conditions) is sent on release only. Browsers keep a plain read-only bar (user requirement): a denylist on the source app
+  id / exe name (Chrome, Edge, Firefox and its hashed 16-hex ids, Brave, Opera / GX, Vivaldi, Zen, Arc, Chromium, Thorium, Floorp,
+  LibreWolf, Waterfox, Yandex, …). Electron players (YouTube Music, Spotify, Apple Music, Deezer, Tidal…) are not browsers.
 
 ### Utilities (M5)
 - **AW-1** Keep-awake toggle: a power request (system + display required) held while on; off at every start, never persisted. Toggle in the flyout header (coffee, amber when on), the tray menu ("Keep awake" ✓) and the Overview; all stay in sync. Amber tray dot while on.
@@ -75,7 +89,7 @@ state meaning on cards (now playing, timers, codes, the converter result).
 - **CP-2** (v0.3) Color editor and saved palette: clicking a swatch (history or saved) or "New color" opens an editor: preview, hex input, R/G/B and H/S/L sliders with number fields, all kept in sync (HSL kept as floats, so rgb→hsl→rgb is exact), optional name (≤100 chars). Save adds it to the **Saved** palette (`saved_colors` table: hex, name, created_at), separate from the history and untouched by Clear; editing a saved color offers "Save changes" (edit / rename in place) and "Save as new". Saved colors copy as hex or rgb and can be deleted.
 
 ### Non-functional
-- **NF-1** Idle CPU ≈ 0%; target RAM < 120 MB total (WebView2 included).
+- **NF-1** Idle CPU ≈ 0%; target RAM < 120 MB total (WebView2 included). Animations (beam, progress) never run in a hidden or minimized window.
 - **NF-2** No telemetry. Network only to the configured mail server (M3) and to github.com for update checks/downloads (UP-1, can be turned off). OCR and the converter run locally.
 
 ### Updates & utilities (v0.2, 2026-12-06)
@@ -84,6 +98,9 @@ state meaning on cards (now playing, timers, codes, the converter result).
 - **CV-1** Converter (`convert`, frontend-only, no network): `<number> <unit> to|in <unit>` for length, mass, temperature, volume, speed, area, data (KB = 1000 B, KiB = 1024 B; case-insensitive, so `mb` is a megabyte, bits are `mbit`) and duration; time zones `14:30 paris to tokyo`, `9am new york in london`, `now in tokyo` (IANA names and their cities, UTC±N, common abbreviations mapped to DST-aware zones). No currency. "Convert" page; in the flyout, a search that parses shows one green "= result" row on top (Enter/click copies it as a normal copy).
 - **HK-1** Hotkey errors name the hotkey and its purpose and say why: not a valid hotkey, already used by another app, or the same as another Toolbelt hotkey. Saving re-registers only changed hotkeys (rollback on failure); startup failures show next to the field.
 - **UI-1** (v0.3) The main window's sidebar collapses to an icon-only rail (tooltips and labels for screen readers) and expands back; the state survives restarts (localStorage).
+- **UI-3** (v0.4) Settings → Appearance: Subtle | Bold, `theme` in config.toml (default `"subtle"`, unknown values read as it).
+  `set_theme` saves it at once; every save and every Windows transparency change emits `settings-changed` (settings + `glass`),
+  and both windows apply it live.
 - **UI-2** (v0.3) `src/lib/Splitter.svelte`: a draggable column divider (pointer drag, ←/→ keys, double-click resets), width clamped to the page's min/max and persisted per splitter (localStorage). Used by the Clipboard page (collections | list | preview) and the Scratchpad page (notes | editor).
 - Flyout placement (2026-12-06): sized in logical px (380×560) for the monitor it opens on, bottom-right of that monitor's work area (12 px margin, clamped). It opens on the monitor under the cursor: the tray's for a tray click, where you work for the hotkey. Re-applied on DPI changes.
 
@@ -98,6 +115,7 @@ M0 shell → M1 clipboard → M2 timers → M3 Gmail codes → M4 media → M5 u
 UI pass (agreed 2026-12-06, mockup `design/ui-pass-mockup.html`): flyout 380×560, variant A: media card on top with cover + progress bar, then two tiles (latest code | next timer), then clipboard search + list. Main window: left sidebar (Overview, Clipboard, Timers, Codes, Media, Settings at the bottom) and an Overview home: Now playing (large cover, progress, controls), Latest code, Timers (+ quick add), Recent clips. No "Today" stats card; its slot stays free for a better idea later.
 M5 (2026-12-06): the free Overview slot holds the Scratchpad card; a quick-actions row on top (Keep awake, Copy text from screen, Pick a color); sidebar adds Scratchpad and Colors before Settings.
 v0.2: converter (CV-1, sidebar "Convert" before Settings), auto-update (UP-1), clearer hotkey errors (HK-1), mixed-DPI flyout fix.
+v0.4: two looks with Windows glass (UI-3), no accent bars or dots, border beam for time-related state, seekable media timeline except browsers (MD-3).
 v0.3: image preview fix (CSP `connect-src` for IPC), selection without accent bars, collapsible sidebar (UI-1), splitters (UI-2), all media sessions (MD-2), converter reference (CV-2), color editor + saved palette (CP-2), saved notes (SP-2), timer creator with +1/+5 and pause (AL-2).
 
 ## Workflow

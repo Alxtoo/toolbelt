@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
+  import Beam from '../../lib/Beam.svelte';
   import Icon from '../../lib/Icon.svelte';
   import { ticker } from '../timers/types';
   import { copy, live, remaining, status, type MailStatus } from './types';
@@ -33,7 +34,8 @@
 </script>
 
 {#if s}
-  <div class="card" class:big class:live={!!latest} class:error>
+  <div class="card" class:big class:error>
+    {#if latest}<Beam />{/if}
     <div class="head">
       <span class="label ellipsis">{big ? 'Latest code' : latest ? `Code · ${latest.sender}` : 'Codes'}</span>
       {#if latest}
@@ -58,25 +60,15 @@
   .card {
     position: relative;
     min-width: 0;
-    padding: 6px 8px 8px 13px;
+    padding: 6px 8px 8px 10px;
     background: var(--card);
+    box-shadow: inset 0 0 0 1px var(--edge);
     border-radius: 9px;
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
-  .card::before {
-    content: '';
-    position: absolute;
-    left: 0; top: 7px; bottom: 7px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--grey);
-    transition: background var(--fast);
-  }
-  .card.live::before { background: var(--green); }
-  .card.error::before { background: var(--red); }
-  .card.big { padding: 10px 12px 12px 15px; }
+  .card.big { padding: 10px 12px 12px; }
   .head { display: flex; align-items: center; gap: 4px; min-height: 22px; }
   .label { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; }
   .big .label { font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; }
@@ -86,8 +78,8 @@
   .none { font-size: 16px; font-weight: 600; color: var(--muted); line-height: 1.5; }
   .meta { color: var(--muted); font-size: 11px; }
   .big .meta { font-size: 12px; }
-  .bar { height: 3px; border-radius: 2px; background: var(--card-sel); margin-top: 4px; overflow: hidden; }
-  .bar span { display: block; height: 100%; background: var(--green); transition: width 1s linear; }
+  .bar { height: 3px; border-radius: 2px; background: var(--card-sel); margin-top: 4px; }
+  .bar span { display: block; height: 100%; border-radius: 2px; background: var(--green); box-shadow: 0 0 6px rgb(52 211 120 / 0.35); transition: width 1s linear; }
   .msg { font-size: 12px; color: var(--muted); }
   .error .msg { color: var(--red); }
   .tool { padding: 3px; display: flex; color: var(--muted); }

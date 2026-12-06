@@ -59,25 +59,16 @@
 
 <style>
   .card {
-    position: relative;
     min-width: 0;
-    padding: 10px 12px 12px 15px;
+    padding: 10px 12px 12px;
     background: var(--card);
+    box-shadow: inset 0 0 0 1px var(--edge);
     border-radius: 9px;
     display: flex;
     flex-direction: column;
     gap: 4px;
   }
-  .card::before {
-    content: '';
-    position: absolute;
-    left: 0; top: 7px; bottom: 7px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--grey);
-  }
-  .card.page { height: 100%; padding: 16px 20px; background: none; border-radius: 0; }
-  .card.page::before { display: none; }
+  .card.page { height: 100%; padding: 16px 20px; background: none; box-shadow: none; border-radius: 0; }
   h3 { margin: 0 0 4px; font-size: 10.5px; font-weight: 400; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
   textarea {
     font: 12.5px/1.45 'Cascadia Mono', Consolas, monospace; color: var(--text); background: var(--bg);

@@ -2,9 +2,11 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
+  import Beam from '../../lib/Beam.svelte';
+  import Digits from '../../lib/Digits.svelte';
   import Icon from '../../lib/Icon.svelte';
   import { relTime } from '../../lib/types';
-  import { PRESETS, clock, create, left, list, name, pending, ticker, type Timer } from './types';
+  import { PRESETS, clock, create, left, list, name, pending, ticker, urgent, type Timer } from './types';
 
   let timers = $state<Timer[]>([]);
   let now = $state(Date.now());
@@ -90,11 +92,11 @@
   {#each active as t (t.id)}
     {@const paused = t.state === 'paused'}
     <div class="row" class:running={!paused}>
-      <span class="bar"></span>
+      {#if urgent(t, now)}<Beam />{/if}
       <Icon name={t.kind === 'alarm' ? 'alarm' : 'clock'} />
       <span class="label ellipsis">{name(t)}</span>
       <span class="muted">{t.kind === 'alarm' ? 'Alarm' : 'Timer'} · {paused ? 'Paused' : clock(t.due_at)}</span>
-      <span class="left" class:paused>{left(t, now)}</span>
+      <span class="left" class:paused><Digits text={left(t, now)} /></span>
       <button class="tool add" title="Add 1 minute" onclick={() => act('timer_extend', t, { ms: 60_000 })}>+1</button>
       <button class="tool add" title="Add 5 minutes" onclick={() => act('timer_extend', t, { ms: 300_000 })}>+5</button>
       {#if t.kind === 'timer'}
@@ -113,7 +115,7 @@
   </h3>
   {#each recent as t (t.id)}
     <div class="row" class:fired={t.state === 'fired'}>
-      <span class="bar"></span>
+      {#if t.state === 'fired'}<Beam />{/if}
       <Icon name="clock" />
       <span class="label ellipsis">{name(t)}</span>
       <span class="muted" title={new Date(t.due_at).toLocaleString()}>{t.state === 'fired' ? 'Fired' : 'Done'} · {relTime(t.due_at, now)}</span>
@@ -137,12 +139,9 @@
   .clear { font-size: 11px; letter-spacing: 0; text-transform: none; color: var(--muted); }
   .row {
     position: relative; display: flex; align-items: center; gap: 10px; flex-shrink: 0;
-    padding: 8px 10px 8px 14px; background: var(--card); border-radius: 8px; color: var(--muted);
+    padding: 8px 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: 8px; color: var(--muted);
   }
   .row:hover { background: var(--card-hover); }
-  .bar { position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--grey); }
-  .running .bar { background: var(--amber); }
-  .fired .bar { background: var(--red); }
   .running > :global(svg) { color: var(--amber); }
   .fired > :global(svg) { color: var(--red); }
   .label { flex: 1; min-width: 0; color: var(--text); }
@@ -152,7 +151,7 @@
   .tool:hover { color: var(--text); }
   .tool.cancel:hover { color: var(--red); }
   .tool.add { font-size: 11px; padding: 3px 6px; background: var(--card-sel); }
-  .creator { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 10px 12px; background: var(--card); border-radius: 8px; }
+  .creator { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 10px 12px; background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: 8px; }
   .line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--muted); }
   .line .k { width: 64px; flex: none; font-size: 12px; }
   .line input { padding: 4px 8px; }

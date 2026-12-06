@@ -92,11 +92,19 @@ pub fn show_flyout(app: &AppHandle) {
     let _ = w.show();
     let _ = w.set_focus();
     let _ = w.emit_to("flyout", "flyout-shown", ());
+    shown(app, "flyout", true);
 }
 
-fn hide_flyout_now(app: &AppHandle) {
+/// WebView2 keeps animating a hidden or minimized window (and still reports it visible), so the page is
+/// told: it pauses the border beam while hidden (NF-1).
+fn shown(app: &AppHandle, label: &str, on: bool) {
+    let _ = app.emit_to(label, "window-visible", on);
+}
+
+pub(crate) fn hide_flyout_now(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("flyout") {
         let _ = w.hide();
+        shown(app, "flyout", false);
     }
 }
 
@@ -106,6 +114,7 @@ pub fn open_main_view(app: &AppHandle, view: Option<&str>) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        shown(app, "main", true);
         if let Some(v) = view {
             let _ = w.emit_to("main", "navigate", v);
         }
@@ -290,7 +299,7 @@ fn set_autostart(app: &AppHandle, on: bool) -> Result<(), String> {
 
 // ---------- core commands ----------
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Settings {
     #[serde(flatten)]
     config: Config,
@@ -298,22 +307,89 @@ struct Settings {
     /// Hotkeys that couldn't be registered (at startup or the last save). Output only.
     #[serde(default, skip_deserializing)]
     hotkey_errors: FieldErrors,
+    /// The windows have a Windows backdrop (Acrylic/Mica) the page may show through. Output only.
+    #[serde(default, skip_deserializing)]
+    glass: bool,
+}
+
+fn settings(app: &AppHandle) -> Settings {
+    let st = app.state::<AppState>();
+    let (config, hotkey_errors) = (st.config.lock().unwrap().clone(), st.hotkey_errors.lock().unwrap().clone());
+    Settings { config, start_with_windows: app.autolaunch().is_enabled().unwrap_or(false), hotkey_errors, glass: glass() }
 }
 
 #[tauri::command]
-fn get_settings(app: AppHandle, st: State<AppState>) -> Settings {
-    Settings {
-        config: st.config.lock().unwrap().clone(),
-        start_with_windows: app.autolaunch().is_enabled().unwrap_or(false),
-        hotkey_errors: st.hotkey_errors.lock().unwrap().clone(),
+fn get_settings(app: AppHandle) -> Settings {
+    settings(&app)
+}
+
+/// Tells both windows (theme, glass) after a save or a Windows transparency change.
+pub fn settings_changed(app: &AppHandle) {
+    let _ = app.emit("settings-changed", settings(app));
+}
+
+/// Windows 11: the build that has Mica and the system Acrylic backdrop.
+fn win11() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let (mut buf, mut n) = ([0u16; 16], 32u32);
+    let r = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), w!("CurrentBuildNumber"), RRF_RT_REG_SZ, None,
+            Some(buf.as_mut_ptr() as *mut _), Some(&mut n))
+    };
+    let s = String::from_utf16_lossy(&buf[..(n as usize / 2).saturating_sub(1).min(buf.len())]);
+    r.is_ok() && s.parse::<u32>().is_ok_and(|b| b >= 22000)
+}
+
+/// The backdrop shows: Windows 11 with "Transparency effects" on (a missing value means on). Otherwise
+/// (Windows 10, transparency off: DWM paints a solid fallback) the page keeps its opaque colors.
+fn glass() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let (mut v, mut n) = (1u32, 4u32);
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, tray::PERSONALIZE, w!("EnableTransparency"),
+            RRF_RT_REG_DWORD, None, Some(&mut v as *mut u32 as *mut _), Some(&mut n))
+    };
+    win11() && (r.is_err() || v != 0)
+}
+
+/// Flyout: Acrylic with Windows 11 rounded corners (it has no frame). Main: dark Mica. Windows 10 gets neither.
+fn apply_backdrops(app: &AppHandle) {
+    use tauri::window::{Effect, EffectsBuilder};
+    if !win11() {
+        return;
+    }
+    for (label, effect) in [("flyout", Effect::Acrylic), ("main", Effect::MicaDark)] {
+        if let Some(w) = app.get_webview_window(label) {
+            let _ = w.set_effects(EffectsBuilder::new().effect(effect).build());
+        }
+    }
+    if let Some(Ok(h)) = app.get_webview_window("flyout").map(|w| w.hwnd()) {
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+        let pref = DWMWCP_ROUND;
+        let _ = unsafe { DwmSetWindowAttribute(windows::Win32::Foundation::HWND(h.0), DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as *const _, 4) };
     }
 }
 
-/// `mail_address` is owned by mail_save/mail_forget (written under the same config lock): the
-/// settings form may hold a stale one, so it is never taken from the input.
+#[tauri::command]
+fn set_theme(app: AppHandle, st: State<AppState>, theme: String) -> Result<(), String> {
+    {
+        let mut cur = st.config.lock().unwrap();
+        let new = Config { theme: config::theme(&theme), ..cur.clone() };
+        config::save(&new)?;
+        *cur = new;
+    }
+    settings_changed(&app);
+    Ok(())
+}
+
+/// `mail_address` is owned by mail_save/mail_forget and `theme` by set_theme (written under the same config
+/// lock): the settings form may hold stale ones, so they are never taken from the input.
 fn merge_settings(cur: &Config, mut new: Config) -> Config {
     new.history_limit = new.history_limit.max(1);
     new.mail_address = cur.mail_address.clone();
+    new.theme = cur.theme.clone();
     new
 }
 
@@ -371,6 +447,7 @@ fn save_settings(app: AppHandle, st: State<AppState>, settings: Settings) -> Res
     }
     set_autostart(&app, settings.start_with_windows).map_err(general)?;
     let _ = app.state::<AutostartItem>().0.set_checked(settings.start_with_windows);
+    settings_changed(&app);
     Ok(())
 }
 
@@ -414,6 +491,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
+            set_theme,
             open_main,
             hide_flyout,
             // modules: clipboard
@@ -452,6 +530,7 @@ pub fn run() {
             modules::media::media_prev,
             modules::media::media_sessions,
             modules::media::media_control,
+            modules::media::media_seek,
             // modules: awake, scratch, ocr, colors
             modules::awake::awake_get,
             modules::awake::awake_set,
@@ -486,6 +565,7 @@ pub fn run() {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.center();
             }
+            apply_backdrops(app.handle());
             build_tray(app)?;
             tray::setup(app.handle());
             let cfg = app.state::<AppState>().config.lock().unwrap().clone();
@@ -507,10 +587,17 @@ pub fn run() {
             ("main", WindowEvent::CloseRequested { api, .. }) => {
                 api.prevent_close();
                 let _ = w.hide();
+                shown(w.app_handle(), "main", false);
             }
+            // Minimized or restored (from the taskbar too).
+            ("main", WindowEvent::Resized(_)) => {
+                shown(w.app_handle(), "main", w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+            }
+            // Every way the flyout goes away (Esc, paste, OCR, a click outside) takes its focus.
             ("flyout", WindowEvent::Focused(false)) => {
                 *w.state::<AppState>().flyout_hidden_at.lock().unwrap() = Some(Instant::now());
                 let _ = w.hide();
+                shown(w.app_handle(), "flyout", false);
             }
             // DPI change (moved across monitors, scaling changed): re-apply the logical size/position.
             // From another thread, so it runs after tao's own resize for this event instead of being overwritten by it.
@@ -597,5 +684,7 @@ mod tests {
         let m = merge_settings(&cur, stale);
         assert_eq!((m.mail_address.as_str(), m.history_limit, m.hotkey.as_str()), ("new@gmail.com", 1, "Ctrl+Alt+K"));
         assert_eq!(merge_settings(&cur, Config::default()).mail_address, "new@gmail.com", "an empty form field doesn't forget it either");
+        let cur = Config { theme: "bold".into(), ..Config::default() };
+        assert_eq!(merge_settings(&cur, Config::default()).theme, "bold", "a form loaded before set_theme keeps the new look");
     }
 }

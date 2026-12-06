@@ -6,8 +6,18 @@ export interface Settings {
   modules: Record<string, boolean>;
   start_with_windows: boolean;
   check_updates: boolean;
+  theme: 'subtle' | 'bold';
+  /** The window has a Windows backdrop to show through (output only). */
+  glass?: boolean;
   /** Config field -> why that hotkey isn't registered (output only). */
   hotkey_errors?: Record<string, string>;
+}
+
+/** Applies the look to this window: `data-theme` picks the token set, `data-glass` the translucent page. */
+export function applyLook(s: Settings) {
+  const r = document.documentElement;
+  r.dataset.theme = s.theme;
+  r.toggleAttribute('data-glass', !!s.glass);
 }
 
 export const enabled = (s: Settings | null, id: string) => s?.modules[id] ?? true;

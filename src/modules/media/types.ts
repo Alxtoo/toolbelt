@@ -11,6 +11,7 @@ export interface NowPlaying {
   can_prev: boolean;
   can_next: boolean;
   can_play_pause: boolean;
+  can_seek: boolean; // draggable timeline: never for browsers (MD-3)
   cover: string | null; // small PNG data URL
   timeline: Timeline | null; // null: the player reports no position
 }
@@ -27,6 +28,20 @@ export function progress(t: Timeline, playing: boolean, now: number): number {
   const pos = t.position + (playing && t.updated_at ? Math.max(0, now - t.updated_at) : 0);
   return t.duration > 0 ? Math.min(1, pos / t.duration) : 0;
 }
+
+/** Position in ms, extrapolated like `progress`. */
+export const position = (t: Timeline, playing: boolean, now: number) => progress(t, playing, now) * t.duration;
+
+/** 3:05, 1:02:03. */
+export function fmt(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = String(Math.floor(s / 60) % 60);
+  const ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${m.padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+export const seek = (id: string, position: number) => invoke('media_seek', { id, position: Math.round(position) });
 
 export type Control = 'media_play_pause' | 'media_next' | 'media_prev';
 

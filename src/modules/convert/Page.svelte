@@ -47,8 +47,9 @@
     aria-label="Conversion"
     onkeydown={(e) => e.key === 'Enter' && copy()}
   />
-  <div class="result" class:none={!result}>
+  <div class="result">
     {#if result}
+      <span class="glyph"><Icon name="convert" /></span>
       <span class="value">= {result.display}</span>
       <button class="copy" title="Copy {result.copy}" onclick={copy}><Icon name="copy" /> {copied ? 'Copied' : 'Copy'}</button>
     {:else}
@@ -103,17 +104,16 @@
   h3 { margin: 10px 0 0; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
   input { font-size: 15px; padding: 9px 12px; }
   .result {
-    position: relative;
     display: flex;
     align-items: center;
     gap: 12px;
     min-height: 48px;
-    padding: 8px 10px 8px 16px;
+    padding: 8px 10px 8px 14px;
     background: var(--card);
+    box-shadow: inset 0 0 0 1px var(--edge);
     border-radius: 8px;
   }
-  .result::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--green); }
-  .result.none::before { background: var(--grey); }
+  .glyph { display: flex; color: var(--green); }
   .value { flex: 1; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .copy { display: flex; align-items: center; gap: 6px; background: var(--card-sel); border: 1px solid var(--border); padding: 5px 12px; }
   .examples { display: flex; flex-wrap: wrap; gap: 6px; }

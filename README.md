@@ -26,11 +26,12 @@ The installer isn't signed yet, so Windows SmartScreen shows a warning on the fi
   3. Enter your address and that app password under Settings → Codes.
 
   New codes are copied automatically and cleared after 10 minutes. The password is stored in Windows Credential Manager, and Toolbelt only reads mail (it never marks it read).
-- **Media:** the Media page lists every player that reports to Windows (browser tabs, Spotify, …), each with its own controls.
+- **Media:** the Media page lists every player that reports to Windows (browser tabs, Spotify, …), each with its own controls. Click or drag the progress bar to seek (apps like Spotify or YouTube Music; browser tabs keep a read-only bar).
 - **Colors:** click a swatch to edit it (hex, RGB, HSL) and save it to your palette with a name.
 - **Scratchpad:** "Save as note" keeps a copy of the scratchpad in a list of notes you can reopen, rename, copy and delete.
 - **Convert:** type `10 km to mi`, `72f in c`, `1.5 GB to MiB`, `14:30 paris to tokyo` or `now in tokyo` on the Convert page, or straight into the panel's search box: the result shows on top, `Enter` copies it. The page's Reference lists every unit, alias and time-zone name.
 - **Updates:** Toolbelt checks GitHub once a day and shows a notification when a new version is out. Install it from Settings → Updates; nothing is installed without your click.
+- **Appearance:** Settings → Appearance switches between Subtle and Bold at once. On Windows 11 the windows use the system glass (Acrylic / Mica), unless "Transparency effects" is off.
 - **Layout:** collapse the sidebar with the button at its bottom; drag the column dividers to resize panes (double-click resets).
 - **Modules:** each one can be turned off in Settings.
 

@@ -36,6 +36,8 @@ pub struct NowPlaying {
     can_prev: bool,
     can_next: bool,
     can_play_pause: bool,
+    /// The timeline is draggable: the player allows seeking, reports a duration and isn't a browser (MD-3).
+    can_seek: bool,
     /// Album art as a small PNG data URL.
     cover: Option<String>,
     /// None when the player reports no timeline.
@@ -117,8 +119,7 @@ pub fn friendly_app(id: &str) -> String {
     if let Some((_, n)) = KNOWN.iter().find(|(k, _)| l.contains(k)) {
         return n.to_string();
     }
-    // Firefox-family browsers (Firefox, Zen, …) report a hashed id that can't be told apart reliably.
-    if id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit()) {
+    if hashed(id) {
         return "Browser".into();
     }
     // "C:\...\App.exe" -> "App"; packaged "Vendor.App_hash!App" -> "App".
@@ -126,6 +127,30 @@ pub fn friendly_app(id: &str) -> String {
     let s = s.rsplit('!').next().unwrap_or(s);
     let s = if s.to_ascii_lowercase().ends_with(".exe") { &s[..s.len() - 4] } else { s };
     s.to_string()
+}
+
+/// Firefox-family browsers (Firefox, Zen, Floorp, …) report a hashed id (16 hex digits) that can't be told apart reliably.
+fn hashed(id: &str) -> bool {
+    id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// A web browser's session (exe path or AUMID). Their timeline stays read-only (MD-3): seeking a web page's
+/// media from outside is unreliable. Electron players (YouTube Music, Spotify, …) are not browsers.
+pub fn is_browser(id: &str) -> bool {
+    // A word of the app name starting with one of these…
+    const PREFIX: &[&str] = &[
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "chromium", "thorium", "floorp", "librewolf", "waterfox",
+        "yandex", "iexplore", "palemoon", "seamonkey", "thebrowsercompany", "mullvadbrowser", "torbrowser", "supermium",
+    ];
+    // …or equal to one of these (too short to match as a prefix).
+    const WORD: &[&str] = &["arc", "zen", "browser"];
+    if hashed(id) {
+        return true;
+    }
+    let l = id.to_ascii_lowercase();
+    let name = l.rsplit(['\\', '/']).next().unwrap_or(&l);
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    name.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| WORD.contains(&w) || PREFIX.iter().any(|p| w.starts_with(p)))
 }
 
 fn now_playing(title: String, artist: String, app_id: &str, status: Status, prev: bool, next: bool, toggle: bool) -> NowPlaying {
@@ -139,6 +164,7 @@ fn now_playing(title: String, artist: String, app_id: &str, status: Status, prev
         can_prev: prev,
         can_next: next,
         can_play_pause: toggle,
+        can_seek: false,
         cover: None,
         timeline: None,
     }
@@ -165,6 +191,7 @@ fn read(app: &AppHandle, s: &Session, id: &str, fresh_cover: bool) -> windows::c
     if let Ok(t) = s.GetTimelineProperties() {
         np.timeline = timeline(t.StartTime()?.Duration, t.EndTime()?.Duration, t.Position()?.Duration, t.LastUpdatedTime()?.UniversalTime);
     }
+    np.can_seek = c.IsPlaybackPositionEnabled().unwrap_or(false) && np.timeline.as_ref().is_some_and(|t| t.duration > 0) && !is_browser(&app_id);
     let key = format!("{}\n{}", np.title, np.artist);
     let cache = &app.state::<Media>().covers;
     let cached = { cache.lock().unwrap().get(id).cloned() };
@@ -361,6 +388,28 @@ pub async fn media_control(app: AppHandle, id: String, action: String) -> R<()> 
     }
 }
 
+/// Seeks the session with this id to `position` ms from the track start. Refused where the bar is read-only (`can_seek`).
+#[tauri::command]
+pub async fn media_seek(app: AppHandle, id: String, position: i64) -> R<()> {
+    let s = sessions(&app).into_iter().find(|(i, _)| *i == id).map(|(_, s)| s).ok_or("That player is gone")?;
+    let seek = || -> windows::core::Result<Option<bool>> {
+        let c = s.GetPlaybackInfo()?.Controls()?;
+        let t = s.GetTimelineProperties()?;
+        let (start, end) = (t.StartTime()?.Duration, t.EndTime()?.Duration);
+        if is_browser(&s.SourceAppUserModelId()?.to_string()) || !c.IsPlaybackPositionEnabled()? || end <= start {
+            return Ok(None);
+        }
+        // Ticks of 100 ns, from the timeline's start.
+        Ok(Some(s.TryChangePlaybackPositionAsync((start + position.max(0) * 10_000).min(end))?.get()?))
+    };
+    match seek() {
+        Ok(Some(true)) => Ok(()),
+        Ok(None) => Err("This player can't seek".into()),
+        Ok(Some(false)) => Err("The player ignored the command".into()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
 #[tauri::command]
 pub async fn media_play_pause(app: AppHandle) -> R<()> {
     control(&app, |s| s.TryTogglePlayPauseAsync()?.get())
@@ -399,6 +448,43 @@ mod tests {
     }
 
     #[test]
+    fn browsers_are_told_apart_from_players() {
+        for id in [
+            "Chrome",
+            "MSEdge",
+            "308046B0AF4A39CB", // Firefox, Zen, Floorp…: hashed
+            "Opera GXStable",
+            "brave",
+            "Brave.QZLPHJ2A4VN6EYJVKWZYMLCMHQ",
+            r"C:\Program Files\Vivaldi\Application\vivaldi.exe",
+            "TheBrowserCompany.Arc_ttt1ap7aakyb4!Arc",
+            "app.zen-browser.zen",
+            "Chromium.ZE4TPFNSBHGH6PFLMIH4XQMFWM",
+            "Thorium",
+            r"C:\Users\me\AppData\Local\Yandex\YandexBrowser\Application\browser.exe",
+            r"C:\Program Files\LibreWolf\librewolf.exe",
+            "Chrome._crx_cinhimbnkkaeohfg", // a PWA is still the browser's session
+        ] {
+            assert!(is_browser(id), "{id} is a browser");
+        }
+        for id in [
+            "Spotify.exe",
+            "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify",
+            "AppleInc.AppleMusicWin_nzyj5cx40ttak!App",
+            "YtmRevamped.Gpui.37212",
+            "com.github.th-ch.youtube-music",
+            "com.squirrel.TIDAL.TIDAL",
+            "Deezer.62021768415AF_q7m17pa7q8kj0!Deezer.Music",
+            "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic",
+            r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+            "foobar2000.exe",
+            "",
+        ] {
+            assert!(!is_browser(id), "{id} is a player");
+        }
+    }
+
+    #[test]
     fn maps_state() {
         let np = now_playing("Song".into(), "Band".into(), "Spotify.exe", Status::Playing, false, true, true);
         assert_eq!(
@@ -413,6 +499,7 @@ mod tests {
                 can_prev: false,
                 can_next: true,
                 can_play_pause: true,
+                can_seek: false,
                 cover: None,
                 timeline: None,
             }

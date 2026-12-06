@@ -46,22 +46,14 @@
 <style>
   .card {
     grid-column: 1 / -1; /* full width on the Overview grid */
-    position: relative;
     min-width: 0;
-    padding: 10px 12px 12px 15px;
+    padding: 10px 12px 12px;
     background: var(--card);
+    box-shadow: inset 0 0 0 1px var(--edge);
     border-radius: 9px;
     display: flex;
     flex-direction: column;
     gap: 4px;
-  }
-  .card::before {
-    content: '';
-    position: absolute;
-    left: 0; top: 7px; bottom: 7px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--grey);
   }
   h3 { margin: 0 0 4px; font-size: 10.5px; font-weight: 400; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
   .item { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--card-sel); border-radius: 7px; text-align: left; min-width: 0; }

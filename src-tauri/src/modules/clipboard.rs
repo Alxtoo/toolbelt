@@ -239,9 +239,7 @@ pub fn clip_copy(db: State<Db>, id: i64) -> R<()> {
 pub async fn clip_paste(app: AppHandle, id: i64) -> R<()> {
     let cap = load(&app.state::<Db>().0.lock().unwrap(), id).map_err(e)?;
     win::write(&cap)?;
-    if let Some(w) = app.get_webview_window("flyout") {
-        let _ = w.hide();
-    }
+    crate::hide_flyout_now(&app);
     let prev = app.state::<AppState>().prev_foreground.load(std::sync::atomic::Ordering::SeqCst);
     if prev != 0 {
         win::focus(prev);

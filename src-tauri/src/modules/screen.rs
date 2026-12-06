@@ -432,8 +432,8 @@ pub fn start(app: &AppHandle, mode: Mode, done: impl FnOnce(&AppHandle, Picked) 
     let app = app.clone();
     std::thread::spawn(move || {
         // Started from the flyout: get it out of the capture first.
-        if let Some(f) = app.get_webview_window("flyout").filter(|f| f.is_visible().unwrap_or(false)) {
-            let _ = f.hide();
+        if app.get_webview_window("flyout").is_some_and(|f| f.is_visible().unwrap_or(false)) {
+            crate::hide_flyout_now(&app);
             std::thread::sleep(std::time::Duration::from_millis(150));
         }
         if let Some(p) = run(mode) {

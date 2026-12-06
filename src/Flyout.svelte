@@ -1,10 +1,10 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Icon from './lib/Icon.svelte';
   import Mark from './lib/Mark.svelte';
-  import { enabled, type Settings } from './lib/types';
+  import { applyLook, enabled, type Settings } from './lib/types';
   import AwakeToggle from './modules/awake/Toggle.svelte';
   import ClipboardCard from './modules/clipboard/Card.svelte';
   import MailCard from './modules/mail/Card.svelte';
@@ -16,14 +16,22 @@
   let input = $state<HTMLInputElement>();
   let settings = $state<Settings | null>(null);
   const on = (id: string) => enabled(settings, id);
+  // Replays the list slide-in once per open.
+  let opening = $state(false);
+  let openTimer: number | undefined;
 
   onMount(() => {
-    const loadSettings = async () => (settings = await invoke<Settings>('get_settings'));
+    const loadSettings = async () => applyLook((settings = await invoke<Settings>('get_settings')));
     loadSettings();
-    const un = listen('flyout-shown', () => {
+    const un = listen('flyout-shown', async () => {
       loadSettings();
       input?.focus();
       input?.select();
+      opening = false;
+      await tick();
+      requestAnimationFrame(() => (opening = true));
+      clearTimeout(openTimer);
+      openTimer = window.setTimeout(() => (opening = false), 300);
     });
     return () => un.then((f) => f());
   });
@@ -39,7 +47,7 @@
 
 <svelte:window {onkeydown} />
 
-<div class="panel">
+<div class="panel" class:opening>
   <header>
     <span class="logo"><Mark /></span>
     <span class="title">TOOLBELT</span>
@@ -69,9 +77,9 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    background: var(--panel);
+    background: var(--tint), var(--panel);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 8px; /* = Windows 11's rounded window corners, which clip the Acrylic backdrop */
     overflow: hidden;
     animation: in 110ms ease-out;
   }
@@ -90,4 +98,17 @@
   .spacer { flex: 1; }
   .tiles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0 8px 6px; flex-shrink: 0; }
   .search { margin: 2px 8px 6px; padding: 5px 10px; background: var(--bg); flex-shrink: 0; }
+  /* On open, the first clip rows slide in: ≤ 200 ms in all. */
+  .opening :global(.list > :nth-child(-n + 6)) { animation: slide 120ms ease-out both; }
+  .opening :global(.list > :nth-child(2)) { animation-delay: 15ms; }
+  .opening :global(.list > :nth-child(3)) { animation-delay: 30ms; }
+  .opening :global(.list > :nth-child(4)) { animation-delay: 45ms; }
+  .opening :global(.list > :nth-child(5)) { animation-delay: 60ms; }
+  .opening :global(.list > :nth-child(6)) { animation-delay: 75ms; }
+  @keyframes slide {
+    from { opacity: 0; transform: translateY(5px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .panel, .opening :global(.list > *) { animation: none; }
+  }
 </style>

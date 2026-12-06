@@ -1,0 +1,89 @@
+<style>
+@property --a{syntax:'<angle>';inherits:false;initial-value:0deg}
+.m{--card:#1f2127;--sel:#2c3039;--tx:#e6e8ec;--mu:#9aa0ab;--g:#34d378;--a:#f2b33d;--gr:#5a5f6a;color:var(--tx);font:13px "Segoe UI",system-ui,sans-serif}
+.lbl{font:600 12px var(--font-sans);color:var(--muted-foreground);margin:2px 0 6px;letter-spacing:.04em;text-transform:uppercase}
+.cap{font-size:12px;color:var(--muted-foreground);margin:0 0 8px}.cap b{color:var(--foreground)}
+/* a fake desktop so the glass has something to blur */
+.desk{position:relative;border-radius:12px;overflow:hidden;padding:18px;display:flex;gap:18px;flex-wrap:wrap;justify-content:center;
+ background:radial-gradient(40% 50% at 15% 20%,#3b6cff 0,transparent 70%),radial-gradient(35% 45% at 80% 75%,#ff7a45 0,transparent 70%),radial-gradient(30% 40% at 55% 30%,#16a37a 0,transparent 70%),#0d1020}
+.fly{width:320px;height:470px;border-radius:14px;overflow:hidden;display:flex;flex-direction:column;position:relative;border:1px solid rgba(255,255,255,.09);box-shadow:0 20px 50px rgba(0,0,0,.45)}
+/* Subtle: glass + faint corner tints */
+.subtle{background:linear-gradient(rgba(19,20,25,.78),rgba(19,20,25,.78)),radial-gradient(60% 40% at 0% 0%,rgba(52,211,120,.18),transparent 70%),radial-gradient(60% 45% at 100% 100%,rgba(124,92,255,.18),transparent 70%);backdrop-filter:blur(26px) saturate(150%)}
+.subtle .card{background:rgba(255,255,255,.045)}
+/* Bold: a real mesh gradient (Gradient Lab-style still) */
+.bold{background:radial-gradient(70% 55% at 10% 0%,rgba(52,211,120,.38),transparent 65%),radial-gradient(60% 50% at 100% 30%,rgba(124,92,255,.40),transparent 65%),radial-gradient(70% 60% at 30% 100%,rgba(0,170,200,.30),transparent 70%),rgba(16,17,22,.86);backdrop-filter:blur(30px) saturate(170%)}
+.bold .card{background:rgba(12,13,18,.42);border:1px solid rgba(255,255,255,.07)}
+.hd{display:flex;align-items:center;gap:8px;padding:10px 12px 8px}.hd b{font-size:11px;letter-spacing:.14em}.sp{flex:1}.ic{width:14px;height:14px;border:1.6px solid var(--mu);border-radius:3px;opacity:.8}
+.card{position:relative;border-radius:10px;margin:0 8px 6px;padding:8px 10px 8px 13px}
+.card:before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:2px;background:var(--gr)}
+.card.g:before{background:var(--g);box-shadow:0 0 10px var(--g)}.card.a:before{background:var(--a);box-shadow:0 0 10px var(--a)}
+/* border beam: runs once around the card when something new arrives */
+.beam:after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;pointer-events:none;
+ background:conic-gradient(from var(--a),transparent 0 70%,rgba(52,211,120,.2) 80%,#7cf3b5 92%,transparent 100%);
+ -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:spin 2.4s linear infinite}
+@keyframes spin{to{--a:360deg}}
+.flex{display:flex;align-items:center;gap:10px}.min{min-width:0;flex:1}
+.t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.s{color:var(--mu);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cover{width:54px;height:54px;border-radius:8px;flex:none;background:linear-gradient(135deg,#7b4dff,#ff4d8d 60%,#ffb347)}
+.bold .cover{box-shadow:0 6px 22px rgba(255,77,141,.45)}
+.ctl{display:flex;gap:4px;justify-content:center;margin-top:6px}.ctl i{width:26px;height:26px;border-radius:7px;background:rgba(255,255,255,.07);display:grid;place-items:center;font-style:normal;font-size:11px}
+.prog{height:3px;background:rgba(255,255,255,.1);border-radius:2px;margin-top:7px;overflow:hidden}.prog>div{height:100%;width:38%;background:var(--g);border-radius:2px;box-shadow:0 0 8px var(--g);animation:grow 30s linear infinite}
+@keyframes grow{from{width:38%}to{width:100%}}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 8px 6px}.tiles .card{margin:0}
+.code{font:600 19px ui-monospace,Consolas,monospace;letter-spacing:.08em}
+.big{font:600 18px "Segoe UI";font-variant-numeric:tabular-nums;color:var(--a);display:flex}
+.big span{display:inline-block}.big span.tick{animation:tick .28s ease-out}
+@keyframes tick{from{transform:translateY(-55%);opacity:0}to{transform:none;opacity:1}}
+.drain{height:3px;background:rgba(255,255,255,.1);border-radius:2px;margin-top:6px}.drain>div{height:100%;width:62%;background:var(--g);border-radius:2px}
+.search{margin:2px 8px 6px;padding:6px 10px;border-radius:8px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.08);color:var(--mu)}
+.list{flex:1;overflow:hidden;padding:0 8px}
+.it{display:flex;gap:9px;align-items:center;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.04);margin-bottom:4px;animation:in .35s ease-out both}
+.it.sel{background:rgba(255,255,255,.10)}
+.it:nth-child(2){animation-delay:.05s}.it:nth-child(3){animation-delay:.1s}.it:nth-child(4){animation-delay:.15s}.it:nth-child(5){animation-delay:.2s}
+@keyframes in{from{transform:translateY(6px);opacity:0}to{transform:none;opacity:1}}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--gr);flex:none}
+.replay{margin-top:10px;font:12px var(--font-sans);padding:5px 10px;border-radius:6px;border:1px solid var(--border);background:var(--secondary);color:var(--foreground);cursor:pointer}
+</style>
+<div class="m">
+<div class="lbl">Prettier pass · flyout over a desktop (the glass blurs whatever is behind it)</div>
+<p class="cap"><b>Both:</b> Windows Acrylic glass, glowing accent bars, a border beam around the new code (runs ~3 s, then stops), ticking timer digits, list slides in when the panel opens.</p>
+<div class="desk">
+ <div>
+  <p class="cap" style="color:#fff"><b style="color:#fff">A · Subtle</b>: glass + faint green / violet corner tints</p>
+  <div class="fly subtle" id="A"></div>
+ </div>
+ <div>
+  <p class="cap" style="color:#fff"><b style="color:#fff">B · Bold</b>: mesh gradient backdrop, darker glass cards, cover glow</p>
+  <div class="fly bold" id="B"></div>
+ </div>
+</div>
+<button class="replay" onclick="build()">Replay open animation</button>
+</div>
+<script>
+const body = `
+ <div class="hd"><span class="ic"></span><b>TOOLBELT</b><span class="sp"></span><span class="ic"></span><span class="ic"></span><span class="ic"></span></div>
+ <div class="card g"><div class="flex"><div class="cover"></div><div class="min"><div class="t">Veridis Quo</div><div class="s">Daft Punk · YouTube Music</div><div class="prog"><div></div></div></div></div>
+  <div class="ctl"><i>⏮</i><i>⏸</i><i>⏭</i></div></div>
+ <div class="tiles">
+  <div class="card g beam"><div class="s">Code · Epic Games</div><div class="code">482913</div><div class="drain"><div></div></div></div>
+  <div class="card a"><div class="s">Tea</div><div class="big" data-t></div><div class="s">+1 more · add…</div></div>
+ </div>
+ <div class="search">⌕ Search clipboard…</div>
+ <div class="list">
+  <div class="it sel"><span class="dot" style="background:var(--g)"></span><div class="min"><div class="t">D:\\Projects\\notes</div><div class="s">Files · just now</div></div></div>
+  <div class="it"><span class="dot"></span><div class="min"><div class="t">const sizes = [5, 23, 33, 104]…</div><div class="s">Text · 44 min</div></div></div>
+  <div class="it"><span class="dot"></span><div class="min"><div class="t">screenshot.png</div><div class="s">Image · 1 h</div></div></div>
+  <div class="it"><span class="dot"></span><div class="min"><div class="t">sounds good, see you at 3</div><div class="s">Text · 3 h</div></div></div>
+  <div class="it"><span class="dot"></span><div class="min"><div class="t">Meeting notes 12-05</div><div class="s">Text · 4 h</div></div></div>
+ </div>`;
+let left = 252, prev = '';
+function build(){ for (const id of ['A','B']) document.getElementById(id).innerHTML = body; prev=''; draw(); }
+function draw(){
+  const s = `${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`;
+  document.querySelectorAll('[data-t]').forEach(el => {
+    el.innerHTML = [...s].map((c,i) => `<span class="${prev[i]!==c?'tick':''}">${c}</span>`).join('');
+  });
+  prev = s;
+}
+build(); setInterval(() => { left = left > 0 ? left - 1 : 252; draw(); }, 1000);
+</script>

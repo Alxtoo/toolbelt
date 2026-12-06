@@ -20,6 +20,9 @@ export const pending = (t: Timer) => t.state === 'active' || t.state === 'paused
 export const create = (o: { ms?: number; at?: [number, number]; label?: string }) =>
   invoke('timer_create', { ms: o.ms ?? null, at: o.at ?? null, label: o.label ?? '' });
 
+/** Worth the border beam: fired and not yet dismissed, or running in its last minute. */
+export const urgent = (t: Timer, now: number) => t.state === 'fired' || (t.state === 'active' && t.due_at - now <= 60_000);
+
 export const name = (t: Timer) => t.label || (t.kind === 'alarm' ? 'Alarm' : 'Timer');
 
 /** Countdown: 4:05, 1:02:03. */
@@ -36,18 +39,20 @@ export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour:
 
 export const list = () => invoke<Timer[]>('timer_list');
 
-/** Calls `cb` every second while the window is visible (hidden windows don't tick). Returns a stop function. */
+/** Calls `cb` every second while the window is shown. Hidden windows don't tick: WebView2 still reports them
+ * visible, so main.ts marks them `data-hidden` (from Rust) and fires `window-shown`. Returns a stop function. */
 export function ticker(cb: () => void): () => void {
   let id: number | undefined;
   const sync = () => {
     clearInterval(id);
     id = undefined;
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'visible' && !document.documentElement.hasAttribute('data-hidden')) {
       cb();
       id = window.setInterval(cb, 1000);
     }
   };
   sync();
   document.addEventListener('visibilitychange', sync);
-  return () => (clearInterval(id), document.removeEventListener('visibilitychange', sync));
+  document.addEventListener('window-shown', sync);
+  return () => (clearInterval(id), document.removeEventListener('visibilitychange', sync), document.removeEventListener('window-shown', sync));
 }

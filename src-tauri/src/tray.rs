@@ -81,7 +81,7 @@ fn refresh(app: &AppHandle) {
     });
 }
 
-const PERSONALIZE: windows::core::PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+pub(crate) const PERSONALIZE: windows::core::PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
 
 /// Taskbar theme (`SystemUsesLightTheme`, not the apps theme). Missing value = dark.
 fn taskbar_light() -> bool {
@@ -119,6 +119,7 @@ pub fn setup(app: &AppHandle) {
         // Blocks until a value under the key changes; no polling.
         while RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_LAST_SET, None, false).is_ok() {
             set_light(&app, taskbar_light());
+            crate::settings_changed(&app); // "Transparency effects" lives here too: the pages turn opaque or glass
         }
     });
 }

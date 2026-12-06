@@ -44,6 +44,22 @@
   }
   const mb = (n: number) => (n / 1e6).toFixed(1);
 
+  // Appearance: saved and applied to both windows at once (the settings-changed event), separately from the form.
+  const looks = [
+    ['subtle', 'Subtle', 'Dark glass, faint corner tints'],
+    ['bold', 'Bold', 'Mesh gradient, darker cards'],
+  ] as const;
+  let lookErr = $state('');
+  async function setTheme(theme: Settings['theme']) {
+    s!.theme = theme;
+    lookErr = '';
+    try {
+      await invoke('set_theme', { theme });
+    } catch (err) {
+      lookErr = String(err);
+    }
+  }
+
   const loadSettings = async () => {
     s = await invoke<Settings>('get_settings');
     fieldErr = s.hotkey_errors ?? {};
@@ -135,6 +151,17 @@
       <input type="checkbox" bind:checked={s.check_updates} />
       <span>Check for updates daily (github.com)</span>
     </label>
+    <h3>Appearance</h3>
+    <div class="looks" role="radiogroup" aria-label="Appearance">
+      {#each looks as [id, label, hint] (id)}
+        <label class="look" class:on={s.theme === id}>
+          <input type="radio" name="theme" value={id} checked={s.theme === id} onchange={() => setTheme(id)} />
+          <span class="swatch {id}"></span>
+          <span><b>{label}</b><span class="hint">{hint}</span></span>
+        </label>
+      {/each}
+    </div>
+    {#if lookErr}<span class="err field">{lookErr}</span>{/if}
     <h3>Modules</h3>
     {#each modules as m (m.id)}
       <label class="check">
@@ -211,6 +238,20 @@
   input.bad { border-color: var(--red); }
   .field { font-size: 12px; }
   progress { width: 100%; accent-color: var(--green); }
+  .looks { display: flex; gap: 8px; }
+  .look { flex: 1; flex-direction: row; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+  .look.on { border-color: var(--focus); background: var(--card); }
+  .look input { position: absolute; opacity: 0; pointer-events: none; }
+  .look:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+  .look > span:last-child { display: flex; flex-direction: column; color: var(--text); font-size: 13px; }
+  .look .hint { font-size: 11px; }
+  .swatch { width: 30px; height: 30px; flex: none; border-radius: 6px; border: 1px solid var(--border); }
+  .swatch.subtle {
+    background: radial-gradient(80% 80% at 0% 0%, rgb(52 211 120 / 0.25), transparent 70%), radial-gradient(80% 80% at 100% 100%, rgb(124 92 255 / 0.25), transparent 70%), #17181d;
+  }
+  .swatch.bold {
+    background: radial-gradient(90% 70% at 10% 0%, rgb(52 211 120 / 0.6), transparent 65%), radial-gradient(80% 70% at 100% 30%, rgb(124 92 255 / 0.6), transparent 65%), radial-gradient(90% 80% at 30% 100%, rgb(0 170 200 / 0.5), transparent 70%), #101116;
+  }
   .ok { color: var(--green); }
   .err { color: var(--red); }
 </style>

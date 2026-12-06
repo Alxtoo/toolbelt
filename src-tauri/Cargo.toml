@@ -1,6 +1,6 @@
 [package]
 name = "toolbelt"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.90"
 
@@ -42,6 +42,7 @@ features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Shell",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_System_Time",
   "Win32_System_Registry",

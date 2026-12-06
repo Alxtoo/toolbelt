@@ -61,9 +61,9 @@
 </div>
 
 <style>
-  .shell { height: 100%; display: grid; grid-template-columns: 150px minmax(0, 1fr); background: var(--bg); }
+  .shell { height: 100%; display: grid; grid-template-columns: 150px minmax(0, 1fr); background: var(--tint), var(--bg); }
   .shell.collapsed { grid-template-columns: 48px minmax(0, 1fr); }
-  nav { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; background: var(--panel); border-right: 1px solid var(--border); }
+  nav { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; background: var(--rail); border-right: 1px solid var(--border); }
   .brand { display: flex; align-items: center; gap: 8px; padding: 2px 6px 10px; }
   .logo { color: var(--text); display: flex; }
   .title { font-weight: 700; letter-spacing: 0.14em; font-size: 11px; }

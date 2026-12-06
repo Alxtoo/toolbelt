@@ -2,8 +2,10 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
+  import Beam from '../../lib/Beam.svelte';
+  import Digits from '../../lib/Digits.svelte';
   import Icon from '../../lib/Icon.svelte';
-  import { PRESETS, create, left, list, name, pending, ticker, type Timer } from './types';
+  import { PRESETS, create, left, list, name, pending, ticker, urgent, type Timer } from './types';
 
   // big: the Overview's timer list; otherwise the flyout tile (next timer, "+N more", add on click).
   let { big = false }: { big?: boolean } = $props();
@@ -16,7 +18,6 @@
   const fired = $derived(timers.filter((t) => t.state === 'fired'));
   // Running (soonest first), then paused.
   const active = $derived(timers.filter(pending).sort((a, b) => Number(a.state === 'paused') - Number(b.state === 'paused') || a.due_at - b.due_at));
-  const running = $derived(timers.some((t) => t.state === 'active'));
   const shown = $derived([...fired, ...active]);
   const next = $derived(shown[0]);
 
@@ -72,7 +73,8 @@
   {#if error}<div class="error">{error}</div>{/if}
 {/snippet}
 
-<div class="card" class:big class:running class:fired={fired.length > 0}>
+<div class="card" class:big>
+  {#if big ? shown.some((t) => urgent(t, now)) : next && urgent(next, now)}<Beam />{/if}
   {#if big}
     <h3>Timers</h3>
     {#each shown as t (t.id)}
@@ -81,7 +83,7 @@
         {#if t.state === 'fired'}
           <button class="dismiss" onclick={() => dismiss(t)}>Dismiss</button>
         {:else}
-          <span class="left">{left(t, now)}</span>
+          <span class="left"><Digits text={left(t, now)} /></span>
           <button class="x" title="Cancel" aria-label="Cancel {name(t)}" onclick={() => cancel(t)}><Icon name="x" size={12} /></button>
         {/if}
       </div>
@@ -99,7 +101,7 @@
     {#if next?.state === 'fired'}
       <button class="dismiss big-btn" onclick={() => dismiss(next)}>Dismiss</button>
     {:else if next}
-      <span class="countdown" class:paused={next.state === 'paused'} title={next.state === 'paused' ? 'Paused' : undefined}>{left(next, now)}</span>
+      <span class="countdown" class:paused={next.state === 'paused'} title={next.state === 'paused' ? 'Paused' : undefined}><Digits text={left(next, now)} /></span>
     {:else}
       <span class="countdown muted">None</span>
     {/if}
@@ -119,25 +121,15 @@
   .card {
     position: relative;
     min-width: 0;
-    padding: 6px 8px 8px 13px;
+    padding: 6px 8px 8px 10px;
     background: var(--card);
+    box-shadow: inset 0 0 0 1px var(--edge);
     border-radius: 9px;
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
-  .card::before {
-    content: '';
-    position: absolute;
-    left: 0; top: 7px; bottom: 7px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--grey);
-    transition: background var(--fast);
-  }
-  .card.running::before { background: var(--amber); }
-  .card.fired::before { background: var(--red); }
-  .card.big { padding: 10px 12px 12px 15px; gap: 4px; }
+  .card.big { padding: 10px 12px 12px; gap: 4px; }
   h3 { margin: 0 0 4px; font-size: 10.5px; font-weight: 400; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
   .row { display: flex; align-items: center; gap: 6px; min-height: 22px; }
   .head .label { color: var(--muted); font-size: 12px; }

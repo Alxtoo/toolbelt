@@ -2,7 +2,8 @@
   import { onMount } from 'svelte';
   import Icon from '../../lib/Icon.svelte';
   import { ticker } from '../timers/types';
-  import { control, progress, track, type Control, type NowPlaying } from './types';
+  import Progress from './Progress.svelte';
+  import { control, track, type Control, type NowPlaying } from './types';
 
   // big: the Overview's "Now playing" (larger cover, album line, stays visible when nothing plays).
   // session: show this session (Media page list) instead of following the current one; controls target it.
@@ -29,11 +30,14 @@
 </script>
 
 {#if np}
-  <div class="card" class:big class:playing={np.playing}>
+  <div class="card" class:big>
     {#if big && !session}<h3>Now playing</h3>{/if}
     <div class="row">
-      <div class="cover">
-        {#if np.cover}<img src={np.cover} alt="" />{:else}<Icon name="music" size={big ? 32 : 22} />{/if}
+      <div class="art">
+        {#if np.cover}<img class="glow" src={np.cover} alt="" />{/if}
+        <div class="cover">
+          {#if np.cover}<img src={np.cover} alt="" />{:else}<Icon name="music" size={big ? 32 : 22} />{/if}
+        </div>
       </div>
       <div class="info">
         <span class="title ellipsis" title={np.title}>{np.title || np.app}</span>
@@ -43,9 +47,7 @@
         {:else}
           <span class="sub ellipsis">{sub}</span>
         {/if}
-        {#if np.timeline}
-          <div class="bar"><span style:width="{progress(np.timeline, np.playing, now) * 100}%"></span></div>
-        {/if}
+        {#if np.timeline}<Progress {np} {now} onerror={(e) => (error = e)} />{/if}
         {#if big}{@render controls()}{/if}
       </div>
     </div>
@@ -74,24 +76,22 @@
     position: relative;
     flex-shrink: 0;
     margin: 0 8px 6px;
-    padding: 8px 10px 8px 13px;
+    padding: 8px 10px;
     background: var(--card);
+    box-shadow: inset 0 0 0 1px var(--edge);
     border-radius: 9px;
   }
-  .card::before {
-    content: '';
-    position: absolute;
-    left: 0; top: 7px; bottom: 7px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--grey);
-    transition: background var(--fast);
-  }
-  .card.playing::before { background: var(--green); }
-  .card.big { margin: 0; padding: 10px 12px 12px 15px; }
+  .card.big { margin: 0; padding: 10px 12px 12px; }
   h3 { margin: 0 0 8px; font-size: 10.5px; font-weight: 400; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
   .row { display: flex; align-items: center; gap: 10px; }
+  .art { position: relative; flex: none; }
+  /* Bold: the cover's own colors, blurred, glow under it. */
+  .glow {
+    position: absolute; inset: 6px 4px 0; width: calc(100% - 8px); height: calc(100% - 6px);
+    filter: blur(14px) saturate(1.8); opacity: var(--cover-glow); pointer-events: none;
+  }
   .cover {
+    position: relative;
     width: 56px; height: 56px; flex: none; border-radius: 7px; overflow: hidden;
     display: grid; place-items: center; background: var(--card-sel); color: var(--muted);
   }
@@ -101,8 +101,6 @@
   .title { font-weight: 600; }
   .big .title { font-size: 15px; }
   .sub { color: var(--muted); font-size: 12px; }
-  .bar { height: 3px; border-radius: 2px; background: var(--card-sel); margin-top: 7px; overflow: hidden; }
-  .bar span { display: block; height: 100%; background: var(--green); transition: width 1s linear; }
   .controls { display: flex; justify-content: center; gap: 4px; margin-top: 6px; }
   .big .controls { justify-content: flex-start; margin-top: 8px; }
   .controls button { width: 28px; height: 26px; display: grid; place-items: center; padding: 0; background: var(--card-sel); }

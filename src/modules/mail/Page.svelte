@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
+  import Beam from '../../lib/Beam.svelte';
   import Icon from '../../lib/Icon.svelte';
   import { relTime } from '../../lib/types';
   import { ticker } from '../timers/types';
@@ -45,7 +46,7 @@
     {#each s.codes as c (c.at)}
       {@const on = live(c, now)}
       <div class="row" class:live={on}>
-        <span class="bar"></span>
+        {#if on}<Beam />{/if}
         <Icon name="key-round" />
         <span class="code">{on ? c.code : '••••••'}</span>
         <span class="label ellipsis">{c.sender}</span>
@@ -62,7 +63,7 @@
 
 <style>
   .page { height: 100%; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 4px; max-width: 720px; }
-  .conn { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--card); border-radius: 8px; color: var(--muted); }
+  .conn { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: 8px; color: var(--muted); }
   .conn.ok :global(svg) { color: var(--green); }
   .conn.err, .conn.err :global(svg) { color: var(--red); }
   .grow { flex: 1; }
@@ -71,11 +72,9 @@
   h3 { margin: 14px 0 4px; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
   .row {
     position: relative; display: flex; align-items: center; gap: 10px; flex-shrink: 0;
-    padding: 8px 10px 8px 14px; background: var(--card); border-radius: 8px; color: var(--muted);
+    padding: 8px 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: 8px; color: var(--muted);
   }
   .row:hover { background: var(--card-hover); }
-  .bar { position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--grey); }
-  .live .bar { background: var(--green); }
   .live :global(svg) { color: var(--green); }
   .code { font: 600 15px ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: 0.06em; min-width: 96px; user-select: none; }
   .live .code { color: var(--text); }

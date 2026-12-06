@@ -1,10 +1,14 @@
+/* Look: two themes ("subtle", "bold") as token sets on <html data-theme>; [data-glass] when the window has a
+   Windows backdrop (Acrylic flyout, Mica main window) to show through. Without it the page stays opaque. */
 :root {
-  --bg: #121317;
-  --panel: #17181d;
+  --bg: #121317; /* main window page */
+  --panel: #17181d; /* flyout panel */
+  --rail: #17181d; /* main window sidebar */
   --card: #1f2127;
   --card-hover: #262931;
   --card-sel: #2c3039;
   --border: #2c2f37;
+  --edge: transparent; /* card hairline (bold) */
   --text: #e6e8ec;
   --muted: #8b909b;
   --green: #34d378;
@@ -14,14 +18,41 @@
   --focus: #4c8dff;
   --radius: 10px;
   --fast: 100ms;
+  /* Subtle: faint green / violet corner tints over the page. */
+  --tint: radial-gradient(60% 45% at 0% 0%, rgb(52 211 120 / 0.1), transparent 70%),
+    radial-gradient(60% 50% at 100% 100%, rgb(124 92 255 / 0.1), transparent 70%);
+  --cover-glow: 0;
   color-scheme: dark;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   font-size: 13px;
   color: var(--text);
 }
+/* Glass: the page lets the backdrop through; light translucent cards. Dark enough that body text stays AA over a white desktop. */
+:root[data-glass] {
+  --bg: rgb(18 19 23 / 0.8);
+  --panel: rgb(19 20 25 / 0.8);
+  --rail: rgb(255 255 255 / 0.03);
+  --card: rgb(255 255 255 / 0.05);
+  --card-hover: rgb(255 255 255 / 0.075);
+  --card-sel: rgb(255 255 255 / 0.1);
+  --border: rgb(255 255 255 / 0.09);
+  --muted: #9aa0ab;
+}
+/* Bold: a mesh gradient (CSS only), darker glass cards with a hairline, a glow under the media cover. */
+:root[data-theme='bold'] {
+  --tint: radial-gradient(70% 55% at 10% 0%, rgb(52 211 120 / 0.34), transparent 65%),
+    radial-gradient(60% 50% at 100% 30%, rgb(124 92 255 / 0.36), transparent 65%),
+    radial-gradient(70% 60% at 30% 100%, rgb(0 170 200 / 0.26), transparent 70%);
+  --card: rgb(10 11 15 / 0.5);
+  --card-hover: rgb(10 11 15 / 0.62);
+  --card-sel: rgb(255 255 255 / 0.09);
+  --edge: rgb(255 255 255 / 0.07);
+  --rail: rgb(0 0 0 / 0.14); /* keeps the sidebar's muted labels AA over the green corner */
+  --cover-glow: 0.85;
+}
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
-body.flyout, html:has(body.flyout) { background: transparent; }
+/* Both windows are transparent: the shell / panel paints the page. */
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
 #app { height: 100%; }
 button {
   font: inherit; color: inherit; background: none; border: 0; cursor: pointer;
@@ -39,3 +70,41 @@ input:focus { border-color: var(--focus); }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: #33363f; border-radius: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* Border beam (lib/Beam.svelte, inside a positioned, rounded card): a soft white light running around the border of a
+   time-related item (a valid code, a timer's last minute, a fired alarm). A rotating layer under a ring mask: the
+   compositor turns it, nothing repaints. ~25 fps (steps) is plenty for a soft light and costs a third less than 60.
+   Paused while the window is hidden ([data-hidden], NF-1); a static faint border for reduced motion. */
+.beam {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  overflow: hidden;
+  pointer-events: none;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+.beam > span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  /* shortcut: 160% of the width covers the card's diagonal only up to 1.25x taller than wide (all beam cards are
+     wider); size the square from the height too if a tall card ever gets the beam. */
+  width: 160%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  background: conic-gradient(transparent 0 60%, rgb(255 255 255 / 0.05) 78%, rgb(255 255 255 / 0.35) 96%, transparent);
+  animation: beam 3.2s steps(80) infinite;
+}
+:root[data-hidden] .beam > span { animation-play-state: paused; }
+@keyframes beam { to { rotate: 360deg; } }
+
+/* Timer digits: the changed digit slides in (lib/Digits.svelte). */
+.digit { display: inline-block; animation: digit 0.28s ease-out; }
+@keyframes digit { from { transform: translateY(-55%); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .beam > span { animation: none; background: rgb(255 255 255 / 0.14); }
+  .digit { animation: none; }
+}

@@ -109,27 +109,18 @@
 <style>
   .list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 4px; }
   .item {
-    position: relative;
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 7px 8px 7px 12px;
+    padding: 7px 8px 7px 10px;
     background: var(--card);
+    box-shadow: inset 0 0 0 1px var(--edge);
     border-radius: 8px;
     cursor: default;
     transition: background var(--fast);
     flex-shrink: 0;
   }
-  .item::before {
-    content: '';
-    position: absolute;
-    left: 0; top: 6px; bottom: 6px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--grey);
-  }
-  /* Selection is the background only; green marks the conversion result (state), never the selected row. */
-  .item.conv::before { background: var(--green); }
+  /* Selection is the background only; the green glyph marks the conversion result (state), never the selected row. */
   .conv .glyph { color: var(--green); }
   .conv .text { font-weight: 600; }
   .item:hover { background: var(--card-hover); }
