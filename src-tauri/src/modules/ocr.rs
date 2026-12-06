@@ -1,7 +1,7 @@
 //! Screenshot OCR (M5): drag a rectangle on the overlay, recognize it with Windows.Media.Ocr (local),
 //! copy the text like any normal copy, toast the result. Nothing is written to disk.
 
-use super::clipboard::{self, Captured};
+use super::clipboard;
 use super::screen::{self, Mode, Picked};
 use super::timers::{show_toast, xml_escape};
 use tauri::AppHandle;
@@ -56,7 +56,7 @@ fn done(app: &AppHandle, p: Picked) {
     let Picked::Area { w, h, px } = p else { return };
     match recognize(w, h, px) {
         Ok(text) if text.is_empty() => toast(app, "No text found", "Try a larger area or sharper text."),
-        Ok(text) => match clipboard::write(&Captured::Text { text: text.clone(), html: None }) {
+        Ok(text) => match clipboard::copy_text(app, text.clone()) {
             // Toasts are stored on disk by Windows, so only the count, never the text.
             Ok(()) => toast(app, &format!("Text copied ({} chars)", text.chars().count()), ""),
             Err(e) => toast(app, "Couldn't copy the text", &e),

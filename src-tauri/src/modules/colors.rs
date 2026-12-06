@@ -1,7 +1,7 @@
 //! Color picker (M5): click a pixel on the overlay, copy `#RRGGBB`, keep the last 24 colors in SQLite.
 //! Saved palette (v0.3): user-kept colors with an optional name, separate from the history.
 
-use super::clipboard::{self, Captured};
+use super::clipboard;
 use super::screen::{self, hex, Mode, Picked};
 use crate::Db;
 use rusqlite::{params, Connection};
@@ -85,14 +85,11 @@ fn css_rgb((r, g, b): (u8, u8, u8)) -> String {
     format!("rgb({r}, {g}, {b})")
 }
 
-fn copy(text: String) -> Result<(), String> {
-    clipboard::write(&Captured::Text { text, html: None })
-}
 
 fn done(app: &AppHandle, p: Picked) {
     let Picked::Color(r, g, b) = p else { return };
     let h = hex(r, g, b);
-    if let Err(e) = copy(h.clone()) {
+    if let Err(e) = clipboard::copy_text(app, h.clone()) {
         eprintln!("color copy: {e}");
     }
     if let Err(e) = add(&app.state::<Db>().0.lock().unwrap(), &h) {
@@ -117,9 +114,9 @@ pub fn color_list(db: State<Db>) -> Result<Vec<String>, String> {
 
 /// Copies a history color as `#RRGGBB`, or as `rgb(r, g, b)` with `rgb`.
 #[tauri::command]
-pub fn color_copy(hex: String, rgb: bool) -> Result<(), String> {
+pub fn color_copy(app: AppHandle, hex: String, rgb: bool) -> Result<(), String> {
     let c = parse(&hex).ok_or_else(|| format!("Not a color: {hex}"))?;
-    copy(if rgb { css_rgb(c) } else { screen::hex(c.0, c.1, c.2) })
+    clipboard::copy_text(&app, if rgb { css_rgb(c) } else { screen::hex(c.0, c.1, c.2) })
 }
 
 #[tauri::command]

@@ -168,6 +168,23 @@ pub fn setup(app: &AppHandle) {
     });
 }
 
+/// Copies text Toolbelt produced (OCR, picked colors) and records it in the history: the listener
+/// skips our own writes, so without this they would never show up there.
+pub fn copy_text(app: &AppHandle, text: String) -> Result<(), String> {
+    let cap = Captured::Text { text, html: None };
+    write(&cap)?;
+    let state = app.state::<AppState>();
+    let (on, limit) = {
+        let c = state.config.lock().unwrap();
+        (c.enabled("clipboard"), c.history_limit)
+    };
+    if on {
+        store(&app.state::<Db>().0.lock().unwrap(), &cap, limit, now_ms()).map_err(e)?;
+        let _ = app.emit("clips-changed", ());
+    }
+    Ok(())
+}
+
 // ---------- commands ----------
 
 type R<T> = Result<T, String>;
