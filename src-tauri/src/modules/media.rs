@@ -2,6 +2,7 @@
 
 use crate::AppState;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 use windows::Foundation::TypedEventHandler;
@@ -17,14 +18,16 @@ use windows::Security::Cryptography::CryptographicBuffer;
 #[derive(Default)]
 pub struct Media {
     mgr: OnceLock<SessionManager>,
-    /// Current session and its MediaPropertiesChanged / PlaybackInfoChanged / TimelinePropertiesChanged tokens.
-    sub: Mutex<Option<(Session, [Option<i64>; 3])>>,
-    /// (app + title + artist, cover data URL): the thumbnail is decoded once per track, not on every timeline tick.
-    cover: Mutex<(String, Option<String>)>,
+    /// Every session with its MediaPropertiesChanged / PlaybackInfoChanged / TimelinePropertiesChanged tokens.
+    subs: Mutex<Vec<(Session, [Option<i64>; 3])>>,
+    /// Session id -> (title + artist, cover data URL): a thumbnail is decoded once per track, not on every timeline tick.
+    covers: Mutex<HashMap<String, (String, Option<String>)>>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct NowPlaying {
+    /// Stable session id: the source app id, plus `#2`, `#3`… for further sessions of the same app.
+    id: String,
     title: String,
     artist: String,
     album: String,
@@ -127,6 +130,7 @@ pub fn friendly_app(id: &str) -> String {
 
 fn now_playing(title: String, artist: String, app_id: &str, status: Status, prev: bool, next: bool, toggle: bool) -> NowPlaying {
     NowPlaying {
+        id: String::new(),
         title,
         artist,
         album: String::new(),
@@ -141,7 +145,7 @@ fn now_playing(title: String, artist: String, app_id: &str, status: Status, prev
 }
 
 /// `fresh_cover`: the track's properties changed, so re-read the thumbnail even for the same title.
-fn read(app: &AppHandle, s: &Session, fresh_cover: bool) -> windows::core::Result<NowPlaying> {
+fn read(app: &AppHandle, s: &Session, id: &str, fresh_cover: bool) -> windows::core::Result<NowPlaying> {
     let props = s.TryGetMediaPropertiesAsync()?.get()?;
     let info = s.GetPlaybackInfo()?;
     let c = info.Controls()?;
@@ -156,48 +160,98 @@ fn read(app: &AppHandle, s: &Session, fresh_cover: bool) -> windows::core::Resul
         c.IsNextEnabled()?,
         toggle,
     );
+    np.id = id.to_string();
     np.album = props.AlbumTitle().map(|a| a.to_string()).unwrap_or_default();
     if let Ok(t) = s.GetTimelineProperties() {
         np.timeline = timeline(t.StartTime()?.Duration, t.EndTime()?.Duration, t.Position()?.Duration, t.LastUpdatedTime()?.UniversalTime);
     }
-    let key = format!("{app_id}\n{}\n{}", np.title, np.artist);
-    let cache = &app.state::<Media>().cover;
-    let cached = { cache.lock().unwrap().clone() };
-    np.cover = if !fresh_cover && cached.0 == key {
-        cached.1
-    } else {
-        // Decoded outside the lock; a racing reader at worst decodes the same thumbnail twice.
-        let c = cover(&props);
-        *cache.lock().unwrap() = (key, c.clone());
-        c
+    let key = format!("{}\n{}", np.title, np.artist);
+    let cache = &app.state::<Media>().covers;
+    let cached = { cache.lock().unwrap().get(id).cloned() };
+    np.cover = match cached {
+        Some((k, c)) if !fresh_cover && k == key => c,
+        _ => {
+            // Decoded outside the lock; a racing reader at worst decodes the same thumbnail twice.
+            let c = cover(&props);
+            cache.lock().unwrap().insert(id.to_string(), (key, c.clone()));
+            c
+        }
     };
     Ok(np)
 }
 
+/// Session ids for these source app ids, in order: the app id, then `id#2`, `id#3`… for repeats.
+// shortcut: repeats are numbered by SMTC order, so when the first of two Chrome tabs closes the other one's id changes
+// (a control sent in that instant can miss); key on the session object if players with several sessions get common.
+fn session_ids(app_ids: &[String]) -> Vec<String> {
+    let mut seen = HashMap::<&str, usize>::new();
+    app_ids
+        .iter()
+        .map(|a| {
+            let n = seen.entry(a).or_insert(0);
+            *n += 1;
+            if *n == 1 { a.clone() } else { format!("{a}#{n}") }
+        })
+        .collect()
+}
+
+/// Every session with its id, the current one first.
+fn sessions(app: &AppHandle) -> Vec<(String, Session)> {
+    let media = app.state::<Media>();
+    let Some(mgr) = media.mgr.get() else { return vec![] };
+    let all: Vec<Session> = mgr.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
+    let app_ids: Vec<String> = all.iter().map(|s| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default()).collect();
+    let mut v: Vec<(String, Session)> = session_ids(&app_ids).into_iter().zip(all).collect();
+    // GetCurrentSession errors when there is none. Same object if possible, else the first session of that app.
+    if let Ok(cur) = mgr.GetCurrentSession() {
+        let aumid = cur.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
+        let i = v.iter().position(|(_, s)| *s == cur).or_else(|| app_ids.iter().position(|a| *a == aumid));
+        if let Some(i) = i {
+            let c = v.remove(i);
+            v.insert(0, c);
+        }
+    }
+    v
+}
+
 fn current(app: &AppHandle) -> Option<Session> {
-    // GetCurrentSession errors when there is none.
     app.state::<Media>().mgr.get()?.GetCurrentSession().ok()
 }
 
-fn snapshot(app: &AppHandle, fresh_cover: bool) -> Result<Option<NowPlaying>, String> {
-    current(app).map(|s| read(app, &s, fresh_cover)).transpose().map_err(|e| e.to_string())
+/// The current session only (flyout, Overview), keyed like in `sessions`.
+fn snapshot(app: &AppHandle, fresh: Option<&str>) -> Result<Option<NowPlaying>, String> {
+    let Some(cur) = current(app) else { return Ok(None) };
+    let first = sessions(app).into_iter().next().filter(|(_, s)| *s == cur || current_app(s) == current_app(&cur));
+    let (id, s) = first.unwrap_or_else(|| (current_app(&cur), cur));
+    read(app, &s, &id, fresh == Some(id.as_str())).map(Some).map_err(|e| e.to_string())
 }
 
-fn emit(app: &AppHandle, fresh_cover: bool) {
-    match snapshot(app, fresh_cover) {
+fn current_app(s: &Session) -> String {
+    s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default()
+}
+
+/// All sessions, the current one first. A session that fails to read (e.g. closing) is skipped.
+fn snapshot_all(app: &AppHandle, fresh: Option<&str>) -> Vec<NowPlaying> {
+    sessions(app).iter().filter_map(|(id, s)| read(app, s, id, fresh == Some(id.as_str())).ok()).collect()
+}
+
+/// `fresh`: the session whose track properties changed (its cover is re-read).
+fn emit(app: &AppHandle, fresh: Option<&str>) {
+    match snapshot(app, fresh) {
         Ok(np) => {
             let _ = app.emit("media-changed", np);
         }
         Err(err) => eprintln!("media: {err}"),
     }
+    let _ = app.emit("media-sessions-changed", snapshot_all(app, fresh));
 }
 
-/// Moves the per-session subscriptions to the current session (or none), then emits.
+/// Drops every per-session subscription and subscribes to the current set of sessions, then emits.
 fn resubscribe(app: &AppHandle) {
     {
         let media = app.state::<Media>();
-        let mut sub = media.sub.lock().unwrap();
-        if let Some((s, [a, b, c])) = sub.take() {
+        let mut subs = media.subs.lock().unwrap();
+        for (s, [a, b, c]) in subs.drain(..) {
             if let Some(t) = a {
                 let _ = s.RemoveMediaPropertiesChanged(t);
             }
@@ -208,25 +262,28 @@ fn resubscribe(app: &AppHandle) {
                 let _ = s.RemoveTimelinePropertiesChanged(t);
             }
         }
-        if let Some(s) = current(app) {
+        let list = sessions(app);
+        // Forget covers of sessions that are gone.
+        media.covers.lock().unwrap().retain(|id, _| list.iter().any(|(i, _)| i == id));
+        for (id, s) in list {
             // Handlers only read state (never this lock), so a callback racing this swap can't deadlock.
             let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
             let a = s.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
-                emit(&a1, true);
+                emit(&a1, Some(&id));
                 Ok(())
             })).ok();
             let b = s.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
-                emit(&a2, false);
+                emit(&a2, None);
                 Ok(())
             })).ok();
             let c = s.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
-                emit(&a3, false);
+                emit(&a3, None);
                 Ok(())
             })).ok();
-            *sub = Some((s, [a, b, c]));
+            subs.push((s, [a, b, c]));
         }
     }
-    emit(app, false);
+    emit(app, None);
 }
 
 pub fn setup(app: &AppHandle) {
@@ -244,10 +301,17 @@ pub fn setup(app: &AppHandle) {
         let a = app.clone();
         // Registered for the app's lifetime; the process exit releases it.
         if let Err(err) = mgr.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
-            resubscribe(&a);
+            emit(&a, None);
             Ok(())
         })) {
             eprintln!("media: CurrentSessionChanged: {err}");
+        }
+        let a = app.clone();
+        if let Err(err) = mgr.SessionsChanged(&TypedEventHandler::new(move |_, _| {
+            resubscribe(&a);
+            Ok(())
+        })) {
+            eprintln!("media: SessionsChanged: {err}");
         }
         let _ = app.state::<Media>().mgr.set(mgr);
         resubscribe(&app);
@@ -271,7 +335,30 @@ fn control(app: &AppHandle, f: impl Fn(&Session) -> windows::core::Result<bool>)
 /// None when no media session exists (or the module is off).
 #[tauri::command]
 pub async fn media_state(app: AppHandle) -> R<Option<NowPlaying>> {
-    snapshot(&app, false)
+    snapshot(&app, None)
+}
+
+/// Every media session, the current one first.
+#[tauri::command]
+pub async fn media_sessions(app: AppHandle) -> R<Vec<NowPlaying>> {
+    Ok(snapshot_all(&app, None))
+}
+
+/// `action`: play_pause | next | prev, on the session with this id.
+#[tauri::command]
+pub async fn media_control(app: AppHandle, id: String, action: String) -> R<()> {
+    let s = sessions(&app).into_iter().find(|(i, _)| *i == id).map(|(_, s)| s).ok_or("That player is gone")?;
+    let r = match action.as_str() {
+        "play_pause" => s.TryTogglePlayPauseAsync().and_then(|op| op.get()),
+        "next" => s.TrySkipNextAsync().and_then(|op| op.get()),
+        "prev" => s.TrySkipPreviousAsync().and_then(|op| op.get()),
+        _ => return Err(format!("Unknown media action: {action}")),
+    };
+    match r {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("The player ignored the command".into()),
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 #[tauri::command]
@@ -317,6 +404,7 @@ mod tests {
         assert_eq!(
             np,
             NowPlaying {
+                id: String::new(),
                 title: "Song".into(),
                 artist: "Band".into(),
                 album: String::new(),
@@ -346,6 +434,13 @@ mod tests {
         // No timeline from the player.
         assert_eq!(timeline(0, 0, 0, 0), None);
         assert_eq!(timeline(5, 5, 0, 0), None);
+    }
+
+    #[test]
+    fn session_ids_are_stable_and_unique() {
+        let ids = |v: &[&str]| session_ids(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(ids(&["Spotify.exe", "Chrome", "Chrome", "MSEdge", "Chrome"]), ["Spotify.exe", "Chrome", "Chrome#2", "MSEdge", "Chrome#3"]);
+        assert!(ids(&[]).is_empty());
     }
 
     #[test]

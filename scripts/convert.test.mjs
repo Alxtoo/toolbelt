@@ -1,7 +1,7 @@
 // node --test scripts/ : the unit / time-zone converter (src/modules/convert/convert.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { convert, fmt } from '../src/modules/convert/convert.ts';
+import { convert, fmt, unitTable, zoneAliasTable } from '../src/modules/convert/convert.ts';
 
 const d = (q, now) => convert(q, now)?.display ?? null;
 
@@ -17,6 +17,7 @@ test('units: grammar, aliases, plurals, case', () => {
   assert.equal(d('1 acre to m2'), '4046.86 m²');
   assert.equal(d('2 cups to ml'), '473.18 ml');
   assert.equal(d('1,000 m to km'), '1 km');
+  assert.equal(d('2 sq in to cm2'), '12.9 cm²'); // a unit containing a keyword
   assert.deepEqual(convert('10 km to mi'), { display: '6.21 mi', copy: '6.21 mi' });
 });
 
@@ -68,4 +69,24 @@ test('rejects junk', () => {
     '13pm paris to tokyo', '10 paris to tokyo', '14:30 atlantis to tokyo', 'now in nowhere', '12:00 utc+20 to utc', 'https://x.com/a to b']) {
     assert.equal(convert(q), null, q);
   }
+});
+
+test('reference panel lists only what parses', () => {
+  const t = unitTable();
+  assert.equal(t.length, 8);
+  for (const cat of t) {
+    assert.ok(cat.units.length > 1, cat.name);
+    const base = cat.units[0].sym;
+    for (const u of cat.units) {
+      for (const a of [u.sym, ...u.aliases]) {
+        const r = convert(`1 ${a} to ${u.sym}`);
+        assert.ok(r && r.display.endsWith(` ${u.sym}`), `${cat.name}: "${a}" -> ${r?.display}`);
+        assert.ok(convert(`1 ${a} to ${base}`), `${a} to ${base}`);
+      }
+    }
+    // the panel's clickable example
+    assert.ok(convert(`1 ${cat.units.at(-1).sym} to ${base}`), cat.name);
+  }
+  const july = Date.UTC(2026, 6, 1, 10);
+  for (const z of zoneAliasTable()) for (const a of z.aliases) assert.ok(convert(`12:00 utc to ${a}`, july), a);
 });

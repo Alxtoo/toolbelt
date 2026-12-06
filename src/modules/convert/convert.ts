@@ -12,12 +12,15 @@ interface Unit {
   dim: Dim;
   sym: string; // shown in results
   k: number; // factor to the dimension's base unit (temperature: unused)
+  aliases: string[]; // other accepted spellings, as defined (plurals not listed)
 }
 
 const units = new Map<string, Unit>();
+const defined: Unit[] = []; // definition order, for the reference panel
 /** Registers a unit: its symbol, then aliases. Word aliases (3+ letters, no 's'/'/' at the end) also get a plural. */
 function def(dim: Dim, k: number, sym: string, ...aliases: string[]) {
-  const u = { dim, sym, k };
+  const u = { dim, sym, k, aliases };
+  defined.push(u);
   for (const a of [sym, ...aliases]) {
     const key = a.toLowerCase();
     units.set(key, u);
@@ -95,6 +98,19 @@ def('duration', 86400, 'd', 'day');
 def('duration', 604800, 'wk', 'week');
 def('duration', 31557600, 'yr', 'year'); // Julian year (365.25 d)
 
+export const dimNames: Record<Dim, string> = {
+  length: 'Length', mass: 'Mass', temp: 'Temperature', volume: 'Volume', speed: 'Speed', area: 'Area', data: 'Data', duration: 'Duration',
+};
+
+/** Reference panel: every unit category with its units and accepted aliases, straight from the table above. */
+export function unitTable(): { dim: Dim; name: string; units: { sym: string; aliases: string[] }[] }[] {
+  return (Object.keys(dimNames) as Dim[]).map((dim) => ({
+    dim,
+    name: dimNames[dim],
+    units: defined.filter((u) => u.dim === dim).map((u) => ({ sym: u.sym, aliases: u.aliases })),
+  }));
+}
+
 const unit = (s: string) => units.get(s.trim().toLowerCase().replace(/\s+/g, ' ').replace(/^°\s*/, 'deg'));
 
 const toKelvin: Record<string, (v: number) => number> = { '°C': (v) => v + 273.15, '°F': (v) => ((v - 32) * 5) / 9 + 273.15, K: (v) => v };
@@ -110,13 +126,19 @@ export function fmt(v: number): string {
 
 // shortcut: "," is only a thousands separator ("1,5 km" reads as 15), add locale-aware decimals if French-style input is wanted.
 const NUM = String.raw`(-?(?:\d[\d,_]*(?:\.\d+)?|\.\d+))`;
-const unitRe = new RegExp(`^${NUM}\\s*(.+?)\\s+(?:to|in|into|as|=)\\s+(.+)$`, 'i');
+const unitRe = new RegExp(`^${NUM}\\s*(.+)$`, 'i');
+const kwRe = /\s+(?:to|in|into|as|=)(?=\s)/gi; // lookahead: "sq in to in²" must also find " to"
 
 function convertUnits(q: string): Conversion | null {
   const m = unitRe.exec(q);
   if (!m) return null;
   const v = Number(m[1].replace(/[,_]/g, ''));
-  const [from, to] = [unit(m[2]), unit(m[3])];
+  // Units can contain a keyword ("sq in", "10 in to cm"): try each keyword position until both sides are units.
+  let from: Unit | undefined, to: Unit | undefined;
+  for (const k of m[2].matchAll(kwRe)) {
+    [from, to] = [unit(m[2].slice(0, k.index)), unit(m[2].slice(k.index + k[0].length))];
+    if (from && to) break;
+  }
   if (!from || !to || from.dim !== to.dim || !Number.isFinite(v)) return null;
   const r = from.dim === 'temp' ? fromKelvin[to.sym](toKelvin[from.sym](v)) : (v * from.k) / to.k;
   if (!Number.isFinite(r)) return null;
@@ -147,6 +169,13 @@ const zoneAliases: Record<string, string> = {
   'st petersburg': 'Europe/Moscow', 'saint petersburg': 'Europe/Moscow', 'rio': 'America/Sao_Paulo', 'rio de janeiro': 'America/Sao_Paulo',
   'cape town': 'Africa/Johannesburg', 'tel aviv': 'Asia/Jerusalem', 'abu dhabi': 'Asia/Dubai', 'kyiv': 'Europe/Kyiv',
 };
+
+/** Reference panel: alias -> IANA zone, grouped by zone. */
+export function zoneAliasTable(): { tz: string; aliases: string[] }[] {
+  const by = new Map<string, string[]>();
+  for (const [a, tz] of Object.entries(zoneAliases)) by.set(tz, [...(by.get(tz) ?? []), a]);
+  return [...by].map(([tz, aliases]) => ({ tz, aliases }));
+}
 
 interface Zone {
   label: string;

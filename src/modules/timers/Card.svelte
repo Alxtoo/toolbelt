@@ -3,7 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
   import Icon from '../../lib/Icon.svelte';
-  import { left, list, name, ticker, type Timer } from './types';
+  import { PRESETS, create, left, list, name, pending, ticker, type Timer } from './types';
 
   // big: the Overview's timer list; otherwise the flyout tile (next timer, "+N more", add on click).
   let { big = false }: { big?: boolean } = $props();
@@ -14,7 +14,9 @@
   let adding = $state(false);
 
   const fired = $derived(timers.filter((t) => t.state === 'fired'));
-  const active = $derived(timers.filter((t) => t.state === 'active').sort((a, b) => a.due_at - b.due_at));
+  // Running (soonest first), then paused.
+  const active = $derived(timers.filter(pending).sort((a, b) => Number(a.state === 'paused') - Number(b.state === 'paused') || a.due_at - b.due_at));
+  const running = $derived(timers.some((t) => t.state === 'active'));
   const shown = $derived([...fired, ...active]);
   const next = $derived(shown[0]);
 
@@ -26,6 +28,16 @@
     const stop = ticker(() => (now = Date.now()));
     return () => (uns.forEach((u) => u.then((f) => f())), stop());
   });
+
+  async function preset(min: number) {
+    try {
+      await create({ ms: min * 60_000 });
+      error = '';
+      adding = false;
+    } catch (err) {
+      error = String(err);
+    }
+  }
 
   async function add() {
     try {
@@ -50,12 +62,17 @@
 </script>
 
 {#snippet field(autofocus: boolean)}
-  <input bind:value={input} {onkeydown} oninput={() => (error = '')} onblur={() => !input && (adding = false)}
+  {#if !big}
+    <div class="presets" role="group" aria-label="Start a timer">
+      {#each PRESETS as p (p)}<button class="chip" title="Start a {p} min timer" onclick={() => preset(p)}>{p}m</button>{/each}
+    </div>
+  {/if}
+  <input bind:value={input} {onkeydown} oninput={() => (error = '')} onkeyup={(e) => e.key === 'Escape' && (adding = false)}
     use:focus={autofocus} placeholder="25m tea · 14:30 meeting" spellcheck="false" aria-label="Add timer" />
   {#if error}<div class="error">{error}</div>{/if}
 {/snippet}
 
-<div class="card" class:big class:running={active.length > 0} class:fired={fired.length > 0}>
+<div class="card" class:big class:running class:fired={fired.length > 0}>
   {#if big}
     <h3>Timers</h3>
     {#each shown as t (t.id)}
@@ -75,19 +92,20 @@
   {:else}
     <div class="row head" class:fired={next?.state === 'fired'}>
       <span class="label ellipsis">{next ? name(next) : 'Timers'}</span>
-      {#if next?.state === 'active'}
+      {#if next && pending(next)}
         <button class="x" title="Cancel" aria-label="Cancel {name(next)}" onclick={() => cancel(next)}><Icon name="x" size={12} /></button>
       {/if}
     </div>
     {#if next?.state === 'fired'}
       <button class="dismiss big-btn" onclick={() => dismiss(next)}>Dismiss</button>
     {:else if next}
-      <span class="countdown">{left(next, now)}</span>
+      <span class="countdown" class:paused={next.state === 'paused'} title={next.state === 'paused' ? 'Paused' : undefined}>{left(next, now)}</span>
     {:else}
       <span class="countdown muted">None</span>
     {/if}
     {#if adding}
       {@render field(true)}
+      <button class="add" onclick={() => (adding = false)}>close</button>
     {:else}
       <div class="foot">
         {#if shown.length > 1}<span>+{shown.length - 1} more ·</span>{/if}
@@ -127,6 +145,7 @@
   .big .label { font-weight: 600; }
   .row.fired .label { color: var(--red); }
   .countdown { font: 600 18px/1.3 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; color: var(--amber); }
+  .countdown.paused { color: var(--muted); }
   .left { font-weight: 600; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--amber); }
   .x { color: var(--muted); padding: 3px; display: flex; }
   .x:hover { color: var(--red); }
@@ -138,4 +157,7 @@
   .none { padding: 2px 0 4px; }
   input { padding: 4px 8px; font-size: 12px; min-width: 0; margin-top: 2px; }
   .error { color: var(--red); font-size: 11px; }
+  .presets { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+  .chip { padding: 1px 6px; font-size: 11.5px; background: var(--card-sel); font-variant-numeric: tabular-nums; }
+  .chip:hover { filter: brightness(1.3); }
 </style>

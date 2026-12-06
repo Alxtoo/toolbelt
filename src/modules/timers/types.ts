@@ -6,14 +6,26 @@ export interface Timer {
   due_at: number;
   kind: 'timer' | 'alarm';
   created_at: number;
-  state: 'active' | 'fired' | 'dismissed';
+  state: 'active' | 'paused' | 'fired' | 'dismissed';
+  left_ms: number | null; // paused: time left
 }
+
+/** Preset durations in minutes (Timers page creator, flyout tile). */
+export const PRESETS = [1, 5, 10, 15, 25, 45, 60];
+
+/** Running or paused: shown with the active ones. */
+export const pending = (t: Timer) => t.state === 'active' || t.state === 'paused';
+
+/** Creates a timer of `min` minutes, or (ms / at) from the creator. Rejects with a readable message. */
+export const create = (o: { ms?: number; at?: [number, number]; label?: string }) =>
+  invoke('timer_create', { ms: o.ms ?? null, at: o.at ?? null, label: o.label ?? '' });
 
 export const name = (t: Timer) => t.label || (t.kind === 'alarm' ? 'Alarm' : 'Timer');
 
 /** Countdown: 4:05, 1:02:03. */
 export function left(t: Timer, now: number): string {
-  const s = Math.max(0, Math.ceil((t.due_at - now) / 1000));
+  const ms = t.state === 'paused' ? (t.left_ms ?? 0) : t.due_at - now;
+  const s = Math.max(0, Math.ceil(ms / 1000));
   const h = Math.floor(s / 3600);
   const mm = String(Math.floor(s / 60) % 60);
   const ss = String(s % 60).padStart(2, '0');

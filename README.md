@@ -19,15 +19,19 @@ The installer isn't signed yet, so Windows SmartScreen shows a warning on the fi
   | `Ctrl+Alt+Shift+C` | Pick a color |
 
 - **Clipboard:** type to search, `↑` `↓` to move, `Enter` to paste into the window you were in, `Ctrl+P` to pin, `Delete` to remove. Password managers' copies are never stored.
-- **Timers:** type `25m`, `10m tea`, `1h30 laundry` or `14:30 meeting`.
+- **Timers:** type `25m`, `10m tea`, `1h30 laundry` or `14:30 meeting`, or use the Timers page: presets, an h/m/s duration or an alarm time. Running timers get +1 / +5 min and pause.
 - **Gmail codes:**
   1. Turn on 2-Step Verification for your Google account.
   2. Create an app password at <https://myaccount.google.com/apppasswords>.
   3. Enter your address and that app password under Settings → Codes.
 
   New codes are copied automatically and cleared after 10 minutes. The password is stored in Windows Credential Manager, and Toolbelt only reads mail (it never marks it read).
-- **Convert:** type `10 km to mi`, `72f in c`, `1.5 GB to MiB`, `14:30 paris to tokyo` or `now in tokyo` on the Convert page, or straight into the panel's search box: the result shows on top, `Enter` copies it.
+- **Media:** the Media page lists every player that reports to Windows (browser tabs, Spotify, …), each with its own controls.
+- **Colors:** click a swatch to edit it (hex, RGB, HSL) and save it to your palette with a name.
+- **Scratchpad:** "Save as note" keeps a copy of the scratchpad in a list of notes you can reopen, rename, copy and delete.
+- **Convert:** type `10 km to mi`, `72f in c`, `1.5 GB to MiB`, `14:30 paris to tokyo` or `now in tokyo` on the Convert page, or straight into the panel's search box: the result shows on top, `Enter` copies it. The page's Reference lists every unit, alias and time-zone name.
 - **Updates:** Toolbelt checks GitHub once a day and shows a notification when a new version is out. Install it from Settings → Updates; nothing is installed without your click.
+- **Layout:** collapse the sidebar with the button at its bottom; drag the column dividers to resize panes (double-click resets).
 - **Modules:** each one can be turned off in Settings.
 
 Data lives in `%APPDATA%\Toolbelt` (`toolbelt.db`, `config.toml`).
@@ -39,7 +43,7 @@ You need Rust 1.90 or newer, Node with pnpm, and the WebView2 runtime (already o
 ```sh
 pnpm install
 pnpm tauri dev      # run in development
-pnpm test           # converter and media unit tests
+pnpm test           # converter, color and media unit tests
 cd src-tauri && cargo test
 ```
 

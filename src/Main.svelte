@@ -1,9 +1,10 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
-  import { onMount } from 'svelte';
+  import { onMount, type ComponentProps } from 'svelte';
   import Icon from './lib/Icon.svelte';
   import Mark from './lib/Mark.svelte';
+  import { load, save } from './lib/persist';
   import { enabled, type Settings as S } from './lib/types';
   import { modules } from './modules';
   import Overview from './Overview.svelte';
@@ -11,6 +12,8 @@
 
   let view = $state('overview');
   let settings = $state<S | null>(null);
+  let collapsed = $state(load('nav.collapsed', false)); // icon-only rail
+  $effect(() => save('nav.collapsed', collapsed));
   const active = $derived(modules.filter((m) => m.Page && enabled(settings, m.id)));
   const page = $derived(active.find((m) => m.id === view));
 
@@ -25,15 +28,24 @@
   });
 </script>
 
-<div class="shell">
+{#snippet item(id: string, icon: ComponentProps<typeof Icon>['name'], name: string)}
+  <button class:active={view === id} onclick={() => (view = id)} title={collapsed ? name : undefined} aria-label={collapsed ? name : undefined}
+    aria-current={view === id ? 'page' : undefined}><Icon name={icon} /><span class="label">{name}</span></button>
+{/snippet}
+
+<div class="shell" class:collapsed>
   <nav>
     <div class="brand"><span class="logo"><Mark /></span><span class="title">TOOLBELT</span></div>
-    <button class:active={view === 'overview'} onclick={() => (view = 'overview')}><Icon name="overview" /> Overview</button>
+    {@render item('overview', 'overview', 'Overview')}
     {#each active as m (m.id)}
-      <button class:active={view === m.id} onclick={() => (view = m.id)}><Icon name={m.icon} /> {m.name}</button>
+      {@render item(m.id, m.icon, m.name)}
     {/each}
     <span class="spacer"></span>
-    <button class:active={view === 'settings'} onclick={() => (view = 'settings')}><Icon name="gear" /> Settings</button>
+    {@render item('settings', 'gear', 'Settings')}
+    <button class="toggle" onclick={() => (collapsed = !collapsed)} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+      aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed}>
+      <Icon name={collapsed ? 'nav-open' : 'nav-close'} /><span class="label">Collapse</span>
+    </button>
   </nav>
   <main>
     {#if view === 'settings'}
@@ -49,12 +61,18 @@
 </div>
 
 <style>
-  .shell { height: 100%; display: grid; grid-template-columns: 150px 1fr; background: var(--bg); }
+  .shell { height: 100%; display: grid; grid-template-columns: 150px minmax(0, 1fr); background: var(--bg); }
+  .shell.collapsed { grid-template-columns: 48px minmax(0, 1fr); }
   nav { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; background: var(--panel); border-right: 1px solid var(--border); }
   .brand { display: flex; align-items: center; gap: 8px; padding: 2px 6px 10px; }
   .logo { color: var(--text); display: flex; }
   .title { font-weight: 700; letter-spacing: 0.14em; font-size: 11px; }
-  nav button { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 7px; color: var(--muted); text-align: left; }
+  nav button { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 7px; color: var(--muted); text-align: left; white-space: nowrap; }
+  .collapsed nav { padding: 10px 6px; }
+  .collapsed .label, .collapsed .title { display: none; }
+  .collapsed .brand { padding: 2px 0 10px; justify-content: center; }
+  .collapsed nav button { justify-content: center; padding: 7px 0; }
+  .toggle { margin-top: 4px; }
   nav button:hover { color: var(--text); }
   nav button.active { background: var(--card-sel); color: var(--text); }
   .spacer { flex: 1; }

@@ -1,11 +1,22 @@
 <script lang="ts">
   // Scratchpad: one note, autosaved 500 ms after typing stops. `page` = the full-height main-window page.
+  // noteId: edit that saved note instead (same autosave); `text` mirrors the content out so the page can snapshot it.
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
 
-  let { page = false }: { page?: boolean } = $props();
-  let text = $state('');
+  let { page = false, noteId = null, text = $bindable('') }: { page?: boolean; noteId?: number | null; text?: string } = $props();
+  // Fixed for this instance: the page re-creates the Card ({#key}) to switch notes, and the flush-on-destroy
+  // must save to the note it was editing, not read the parent's new value.
+  // svelte-ignore state_referenced_locally
+  const id = noteId;
+  let value = $state('');
+  // Last typed text, outside Svelte's state: a teardown (switching notes) sees state as it was before the batch
+  // that caused it, so an edit landing in that same batch would be missed by the flush-on-destroy.
+  let typed = '';
+  $effect(() => {
+    text = value;
+  });
   let error = $state('');
   let area = $state<HTMLTextAreaElement>();
   let timer: number | undefined;
@@ -15,23 +26,25 @@
     clearTimeout(timer);
     timer = undefined;
     try {
-      await invoke('scratch_set', { text });
+      await (id === null ? invoke('scratch_set', { text: typed }) : invoke('note_update', { id, text: typed }));
       error = '';
     } catch (err) {
       error = String(err);
     }
   }
 
-  function oninput() {
+  function oninput(e: Event) {
+    typed = (e.currentTarget as HTMLTextAreaElement).value;
     clearTimeout(timer);
     timer = window.setTimeout(save, 500);
   }
 
   onMount(() => {
-    invoke<string>('scratch_get').then((t) => (text = t));
+    const get = id === null ? invoke<string>('scratch_get') : invoke<string>('note_get', { id });
+    get.then((t) => (value = t), (err) => (error = String(err)));
     // Edits from the other surface; never overwrite what is being typed here.
     const un = listen<string>('scratch-changed', (e) => {
-      if (document.activeElement !== area && timer === undefined) text = e.payload;
+      if (id === null && document.activeElement !== area && timer === undefined) value = e.payload;
     });
     return () => (save(), un.then((f) => f()));
   });
@@ -39,8 +52,8 @@
 
 <div class="card" class:page>
   {#if !page}<h3>Scratchpad</h3>{/if}
-  <textarea bind:this={area} bind:value={text} {oninput} onblur={save} onkeydown={(e) => e.key !== 'Escape' && e.stopPropagation()}
-    placeholder="Notes, snippets, anything…" spellcheck="false" aria-label="Scratchpad"></textarea>
+  <textarea bind:this={area} bind:value {oninput} onblur={save} onkeydown={(e) => e.key !== 'Escape' && e.stopPropagation()}
+    placeholder="Notes, snippets, anything…" spellcheck="false" aria-label={id === null ? 'Scratchpad' : 'Note'}></textarea>
   {#if error}<div class="error">{error}</div>{/if}
 </div>
 

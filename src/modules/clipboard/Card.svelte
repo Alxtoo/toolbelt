@@ -13,14 +13,12 @@
   let sel = $state(0);
   let now = $state(Date.now());
   let list: HTMLDivElement;
-  let newestId = $state<number | null>(null);
   let copied = $state(false);
   const off = $derived(conv ? 1 : 0); // sel 0 is the conversion row when there is one
 
   async function load() {
     const all = await invoke<Clip[]>('clip_list', { query, filter: 'recent' });
     clips = all.slice(0, 100);
-    if (!query) newestId = all[0]?.id ?? null;
     sel = Math.min(sel, Math.max(0, clips.length - 1 + off));
     now = Date.now();
   }
@@ -88,7 +86,6 @@
     <div
       class="item"
       class:sel={i + off === sel}
-      class:new={c.id === newestId}
       role="option"
       tabindex="-1"
       aria-selected={i + off === sel}
@@ -131,7 +128,8 @@
     border-radius: 2px;
     background: var(--grey);
   }
-  .item.new::before, .item.conv::before { background: var(--green); }
+  /* Selection is the background only; green marks the conversion result (state), never the selected row. */
+  .item.conv::before { background: var(--green); }
   .conv .glyph { color: var(--green); }
   .conv .text { font-weight: 600; }
   .item:hover { background: var(--card-hover); }

@@ -7,6 +7,8 @@ Local-only, starts fast, ~0% CPU idle. UI language: English.
 
 - **Tauri 2** (Rust core) + **Svelte 5 + TypeScript + Vite** frontend, **pnpm**.
 - SQLite via `rusqlite` (bundled) for persisted data. Config: TOML in `%APPDATA%\Toolbelt\config.toml`.
+- CSP keeps `connect-src ipc: http://ipc.localhost` (Tauri's IPC protocol). Without it the WebView blocks IPC, Tauri falls back to postMessage, and raw binary responses (clipboard images) arrive as number arrays: the 0.2.0 broken image preview.
+- Per-user UI conveniences (sidebar collapsed, pane widths, Convert reference open) live in the WebView's localStorage, read and written inside try/catch; losing them only resets the layout.
 - Secrets (later: Gmail) in Windows Credential Manager via `keyring`. Never in config, DB or logs.
 - Target: Windows 11 only for v1.
 
@@ -15,11 +17,14 @@ Local-only, starts fast, ~0% CPU idle. UI language: English.
 | Surface | Opened by | Content |
 |---|---|---|
 | **Flyout** (~320×440, borderless, rounded, dark, anchored bottom-right above tray) | Tray single-click, global hotkey (`Ctrl+Shift+Space`, configurable) | Module cards + search box focused. Hides on blur / `Esc`. |
-| **Main window** (~900×560, normal resizable window) | Tray double-click, "Open Toolbelt" in tray menu / flyout | Full UI per module. Clipboard: left sidebar (Recent, Pinned, Collections), table (Title, Type, Date/time relative), search, preview pane. |
+| **Main window** (~900×560, normal resizable window) | Tray double-click, "Open Toolbelt" in tray menu / flyout | Full UI per module. Clipboard: left sidebar (Recent, Pinned, Collections), table (Title, Type, Date/time relative), search, preview pane. Columns are separated by draggable splitters (UI-2); the app sidebar collapses to an icon rail (UI-1). |
 | **Tray menu** (right-click) | — | Open, Settings, Keep awake ✓, Start with Windows ✓, Quit |
 
-Look: dark panel, rows as cards with a colored left accent bar. Accent semantics everywhere:
+Look: dark panel, cards with a colored left accent bar. Accent semantics everywhere:
 green = OK/new, amber = running/pending, red = alert/error, grey = idle. Animations ≤120 ms.
+Selection (2026-12-06, v0.3) is a plain background (`--card-sel`), never an accent bar: the Clipboard page's table rows have
+no bar, and the flyout's clip rows keep a grey bar with no green "newest" mark (it read as the selection). Bars keep their
+state meaning on cards (now playing, timers, codes, the converter result).
 
 ## Icons (agreed 2026-12-05)
 
@@ -47,6 +52,7 @@ green = OK/new, amber = running/pending, red = alert/error, grey = idle. Animati
 
 ### Timers & alarms (M2)
 - **AL-1** Quick-add: `25m`, `10m tea`, `1h30 laundry`, `14:30 meeting`. Windows toast + sound. Persist across restart.
+- **AL-2** (v0.3) Timers page creator: optional label, preset buttons (1, 5, 10, 15, 25, 45, 60 min) that start at once, an h/m/s duration (max 7 days) and an "alarm at" time (today, or tomorrow if passed). Pending timers and alarms get +1 min / +5 min; timers (not alarms) pause and resume: state `paused`, the time left in `left_ms` (column added by migration), never firing or counting as running while paused; on resume the toast's duration excludes the pause. The flyout tile's "add…" shows the presets above the quick-add field.
 
 ### Gmail verification codes (M3)
 - **MC-1** IMAP IDLE on Gmail (app password, needs Google 2FA). One account. New code visible within 5 s.
@@ -58,12 +64,15 @@ green = OK/new, amber = running/pending, red = alert/error, grey = idle. Animati
 
 ### Media (M4)
 - **MD-1** Now-playing strip via Windows SMTC (works for YTM in browser): title, artist, play/pause, next, previous.
+- **MD-2** (v0.3) The Media page lists every SMTC session (`GetSessions`), the current one first, each with cover, title, artist, app, progress and its own play/pause/previous/next. Session id = source app id, plus `#2`, `#3`… for further sessions of the same app (in SMTC order). Every session has its own event handlers; `SessionsChanged` drops them all and subscribes the new set (covers of gone sessions are forgotten). Events: `media-changed` (current session, flyout and Overview as before) and `media-sessions-changed` (all). Commands `media_sessions`, `media_control(id, action)`; the current-session commands stay.
 
 ### Utilities (M5)
 - **AW-1** Keep-awake toggle: a power request (system + display required) held while on; off at every start, never persisted. Toggle in the flyout header (coffee, amber when on), the tray menu ("Keep awake" ✓) and the Overview; all stay in sync. Amber tray dot while on.
 - **SP-1** Scratchpad: one plain-text note in SQLite, autosaved ~500 ms after typing stops, max 1 MB (larger input is rejected, previous text kept). Sidebar page (full height) and an Overview card; an edit on one surface never overwrites text being typed on the other.
+- **SP-2** (v0.3) Saved notes: "Save as note" snapshots the scratchpad into `notes` (SQLite: title, text, created/updated time); the live scratchpad stays as it is. Title = first non-blank line (80 chars), and follows the first line on edits until the note is renamed. The Scratchpad page shows the list (last edited first) left of the editor, with a splitter; a note opens in the editor area with the same autosave and 1 MB cap; rename (button or double-click), copy (a normal copy), delete (click twice).
 - **OC-1** Screenshot OCR: hotkey (default `Ctrl+Alt+Shift+T`, configurable) or button opens a frozen, dimmed overlay of the monitor under the cursor; drag a rectangle; Windows.Media.Ocr (user-profile languages, else English) reads it locally; the text is copied as a normal copy and a toast says "Text copied (N chars)" (never the text) or that none was found. `Esc`, right-click or switching away cancels. The capture stays in memory only and is dropped when the overlay closes.
-- **CP-1** Color picker: hotkey (default `Ctrl+Alt+Shift+C`) or button opens the same overlay with a magnifier loupe (zoomed pixels + hex). Click copies `#RRGGBB` and adds it to a history (SQLite, last 24, a re-pick moves to the top). "Colors" page: history swatches, click copies the hex, "rgb" copies `rgb(r, g, b)`, Clear empties the history.
+- **CP-1** Color picker: hotkey (default `Ctrl+Alt+Shift+C`) or button opens the same overlay with a magnifier loupe (zoomed pixels + hex). Click copies `#RRGGBB` and adds it to a history (SQLite, last 24, a re-pick moves to the top). "Colors" page: history swatches, "hex" copies `#RRGGBB`, "rgb" copies `rgb(r, g, b)`, Clear empties the history.
+- **CP-2** (v0.3) Color editor and saved palette: clicking a swatch (history or saved) or "New color" opens an editor: preview, hex input, R/G/B and H/S/L sliders with number fields, all kept in sync (HSL kept as floats, so rgb→hsl→rgb is exact), optional name (≤100 chars). Save adds it to the **Saved** palette (`saved_colors` table: hex, name, created_at), separate from the history and untouched by Clear; editing a saved color offers "Save changes" (edit / rename in place) and "Save as new". Saved colors copy as hex or rgb and can be deleted.
 
 ### Non-functional
 - **NF-1** Idle CPU ≈ 0%; target RAM < 120 MB total (WebView2 included).
@@ -71,8 +80,11 @@ green = OK/new, amber = running/pending, red = alert/error, grey = idle. Animati
 
 ### Updates & utilities (v0.2, 2026-12-06)
 - **UP-1** Auto-update via tauri-plugin-updater from the GitHub release's `latest.json` (minisign-signed; public key in `tauri.conf.json`, private key never in the repo). `check_updates` (default on): check 15 s after start, then every 24 h; a newer version gives one toast per version per run ("Toolbelt <v> is available"). Settings → Updates: current version, Check now, "Install <v> and restart" (download progress, passive NSIS install, relaunch), readable errors (offline, no release manifest yet, bad signature). Never installs without a click.
+- **CV-2** (v0.3) The Convert page has a collapsible Reference: the syntax forms, every unit category with its units and aliases and a clickable example, and the time-zone forms with the alias list, all generated from `convert.ts`'s own tables (a test checks each listed spelling parses). Units containing a keyword parse (`2 sq in to cm2`).
 - **CV-1** Converter (`convert`, frontend-only, no network): `<number> <unit> to|in <unit>` for length, mass, temperature, volume, speed, area, data (KB = 1000 B, KiB = 1024 B; case-insensitive, so `mb` is a megabyte, bits are `mbit`) and duration; time zones `14:30 paris to tokyo`, `9am new york in london`, `now in tokyo` (IANA names and their cities, UTC±N, common abbreviations mapped to DST-aware zones). No currency. "Convert" page; in the flyout, a search that parses shows one green "= result" row on top (Enter/click copies it as a normal copy).
 - **HK-1** Hotkey errors name the hotkey and its purpose and say why: not a valid hotkey, already used by another app, or the same as another Toolbelt hotkey. Saving re-registers only changed hotkeys (rollback on failure); startup failures show next to the field.
+- **UI-1** (v0.3) The main window's sidebar collapses to an icon-only rail (tooltips and labels for screen readers) and expands back; the state survives restarts (localStorage).
+- **UI-2** (v0.3) `src/lib/Splitter.svelte`: a draggable column divider (pointer drag, ←/→ keys, double-click resets), width clamped to the page's min/max and persisted per splitter (localStorage). Used by the Clipboard page (collections | list | preview) and the Scratchpad page (notes | editor).
 - Flyout placement (2026-12-06): sized in logical px (380×560) for the monitor it opens on, bottom-right of that monitor's work area (12 px margin, clamped). It opens on the monitor under the cursor: the tray's for a tray click, where you work for the hotkey. Re-applied on DPI changes.
 
 ## Out of scope (v1)
@@ -86,6 +98,7 @@ M0 shell → M1 clipboard → M2 timers → M3 Gmail codes → M4 media → M5 u
 UI pass (agreed 2026-12-06, mockup `design/ui-pass-mockup.html`): flyout 380×560, variant A: media card on top with cover + progress bar, then two tiles (latest code | next timer), then clipboard search + list. Main window: left sidebar (Overview, Clipboard, Timers, Codes, Media, Settings at the bottom) and an Overview home: Now playing (large cover, progress, controls), Latest code, Timers (+ quick add), Recent clips. No "Today" stats card; its slot stays free for a better idea later.
 M5 (2026-12-06): the free Overview slot holds the Scratchpad card; a quick-actions row on top (Keep awake, Copy text from screen, Pick a color); sidebar adds Scratchpad and Colors before Settings.
 v0.2: converter (CV-1, sidebar "Convert" before Settings), auto-update (UP-1), clearer hotkey errors (HK-1), mixed-DPI flyout fix.
+v0.3: image preview fix (CSP `connect-src` for IPC), selection without accent bars, collapsible sidebar (UI-1), splitters (UI-2), all media sessions (MD-2), converter reference (CV-2), color editor + saved palette (CP-2), saved notes (SP-2), timer creator with +1/+5 and pause (AL-2).
 
 ## Workflow
 Fast iteration. Verify each milestone by building and running it; no review rounds for small cosmetic issues.

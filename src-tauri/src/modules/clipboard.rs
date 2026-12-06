@@ -387,6 +387,40 @@ mod tests {
         assert!(!win::is_ours(Some(&n[..8]), &n), "truncated");
     }
 
+    /// Image clips: a captured CF_DIB is stored as real PNG bytes, served unchanged by clip_image.
+    #[test]
+    fn image_clip_is_png() {
+        // 2x2, 32 bpp BI_RGB, bottom-up; alpha 0 everywhere ("unused") must come out opaque.
+        let mut dib = Vec::new();
+        for v in [40u32, 2, 2] {
+            dib.extend(v.to_le_bytes());
+        }
+        dib.extend(1u16.to_le_bytes()); // planes
+        dib.extend(32u16.to_le_bytes()); // bits
+        dib.extend([0u8; 24]); // BI_RGB, size, resolution, palette
+        dib.extend([0x00, 0x00, 0xff, 0, 0x00, 0xff, 0x00, 0, 0xff, 0x00, 0x00, 0, 0xff, 0xff, 0xff, 0]); // BGRA
+        let (png, w, h) = win::dib_to_png(&dib).expect("convert");
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        let c = db();
+        let id = store(&c, &Captured::Image { png: png.clone(), w, h }, 10, 1).unwrap();
+        let stored: Vec<u8> = c.query_row("SELECT data FROM clips WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        let img = image::load_from_memory_with_format(&stored, image::ImageFormat::Png).expect("stored bytes decode as PNG").to_rgba8();
+        assert_eq!(img.get_pixel(0, 1).0, [255, 0, 0, 255], "bottom-up rows, BGR -> RGB, opaque");
+        assert_eq!(list(&c, "", "recent").unwrap()[0].text, "Image 2×2");
+    }
+
+    /// Regression (0.2.0 release): without `connect-src ipc: http://ipc.localhost` the CSP blocks Tauri's IPC
+    /// fetch, IPC falls back to postMessage, and clip_image's raw bytes arrive as a JSON number array (broken preview).
+    #[test]
+    fn csp_allows_ipc_protocol() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().unwrap();
+        let connect = csp.split(';').map(str::trim).find(|d| d.starts_with("connect-src")).expect("connect-src set");
+        assert!(connect.contains("ipc:") && connect.contains("http://ipc.localhost"), "{connect}");
+        assert!(csp.contains("img-src 'self' blob: data:"), "{csp}");
+    }
+
     /// M3-04: no owner window -> refuse before touching the clipboard (EmptyClipboard would succeed,
     /// SetClipboardData fail, and the user's clipboard be lost).
     #[test]

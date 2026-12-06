@@ -19,7 +19,9 @@ pub struct Timer {
     due_at: i64,
     kind: String, // timer | alarm
     created_at: i64,
-    state: String, // active | fired | dismissed
+    state: String, // active | paused | fired | dismissed
+    /// Paused timers: ms left when paused (due_at is stale until resumed).
+    left_ms: Option<i64>,
 }
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -33,7 +35,13 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             state TEXT NOT NULL DEFAULT 'active' -- active | fired | dismissed
          );
          CREATE INDEX IF NOT EXISTS timers_state_due ON timers(state, due_at);",
-    )
+    )?;
+    // v0.3: pause/resume keeps the remaining time here.
+    let has_left: bool = conn.query_row("SELECT count(*) FROM pragma_table_info('timers') WHERE name = 'left_ms'", [], |r| r.get(0))?;
+    if !has_left {
+        conn.execute_batch("ALTER TABLE timers ADD COLUMN left_ms INTEGER;")?;
+    }
+    Ok(())
 }
 
 // ---------- AL-1 parser ----------
@@ -228,9 +236,17 @@ fn tray_status((active, fired): (i64, i64)) -> (Option<crate::Level>, String) {
 }
 
 fn query(conn: &Connection, where_order: &str, p: impl rusqlite::Params) -> rusqlite::Result<Vec<Timer>> {
-    let mut stmt = conn.prepare(&format!("SELECT id, label, due_at, kind, created_at, state FROM timers {where_order}"))?;
+    let mut stmt = conn.prepare(&format!("SELECT id, label, due_at, kind, created_at, state, left_ms FROM timers {where_order}"))?;
     let rows = stmt.query_map(p, |r| {
-        Ok(Timer { id: r.get(0)?, label: r.get(1)?, due_at: r.get(2)?, kind: r.get(3)?, created_at: r.get(4)?, state: r.get(5)? })
+        Ok(Timer {
+            id: r.get(0)?,
+            label: r.get(1)?,
+            due_at: r.get(2)?,
+            kind: r.get(3)?,
+            created_at: r.get(4)?,
+            state: r.get(5)?,
+            left_ms: r.get(6)?,
+        })
     })?;
     rows.collect()
 }
@@ -297,11 +313,53 @@ fn changed(app: &AppHandle) {
     let _ = app.emit("timers-changed", ());
 }
 
-/// Active timers (soonest first), then the last 20 fired/dismissed.
+/// Active timers (soonest first), paused ones, then the last 20 fired/dismissed.
 fn list(conn: &Connection) -> rusqlite::Result<Vec<Timer>> {
     let mut v = query(conn, "WHERE state = 'active' ORDER BY due_at", [])?;
-    v.extend(query(conn, "WHERE state != 'active' ORDER BY due_at DESC LIMIT ?1", [20])?);
+    v.extend(query(conn, "WHERE state = 'paused' ORDER BY left_ms", [])?);
+    v.extend(query(conn, "WHERE state IN ('fired', 'dismissed') ORDER BY due_at DESC LIMIT ?1", [20])?);
     Ok(v)
+}
+
+fn insert(conn: &Connection, when: When, label: &str, now: i64) -> rusqlite::Result<()> {
+    let (due, kind) = match when {
+        When::In(ms) => (now + ms, "timer"),
+        When::At(h, m) => {
+            let (lh, lm, ls, lms) = local_time(now);
+            (now + next_occurrence(((lh * 60 + lm) * 60 + ls) * 1000 + lms, h, m), "alarm")
+        }
+    };
+    conn.execute("INSERT INTO timers(label, due_at, kind, created_at) VALUES (?1, ?2, ?3, ?4)", params![label.trim(), due, kind, now])?;
+    Ok(())
+}
+
+/// Adds `ms` to a running or paused timer/alarm (+1 min, +5 min). Returns false if it isn't pending any more.
+fn extend(conn: &Connection, id: i64, ms: i64) -> rusqlite::Result<bool> {
+    // left_ms is NULL for a running timer (NULL + x stays NULL); a paused one keeps due_at and left_ms in step.
+    let n = conn.execute(
+        "UPDATE timers SET due_at = due_at + ?1, left_ms = left_ms + ?1 WHERE id = ?2 AND state IN ('active', 'paused')",
+        params![ms, id],
+    )?;
+    Ok(n > 0)
+}
+
+/// Pauses a running timer (not an alarm): keeps the time left.
+fn pause(conn: &Connection, id: i64, now: i64) -> rusqlite::Result<bool> {
+    let n = conn.execute(
+        "UPDATE timers SET state = 'paused', left_ms = max(0, due_at - ?1) WHERE id = ?2 AND state = 'active' AND kind = 'timer'",
+        params![now, id],
+    )?;
+    Ok(n > 0)
+}
+
+/// Resumes a paused timer: due again in its time left. created_at shifts too, so the toast's duration excludes the pause.
+fn resume(conn: &Connection, id: i64, now: i64) -> rusqlite::Result<bool> {
+    let n = conn.execute(
+        "UPDATE timers SET state = 'active', created_at = created_at + (?1 + left_ms - due_at), due_at = ?1 + left_ms, left_ms = NULL
+         WHERE id = ?2 AND state = 'paused'",
+        params![now, id],
+    )?;
+    Ok(n > 0)
 }
 
 #[tauri::command]
@@ -312,28 +370,58 @@ pub fn timer_list(db: State<Db>) -> R<Vec<Timer>> {
 #[tauri::command]
 pub fn timer_add(app: AppHandle, db: State<Db>, input: String) -> R<()> {
     let (when, label) = parse(&input)?;
-    let now = now_ms();
-    let (due, kind) = match when {
-        When::In(ms) => (now + ms, "timer"),
-        When::At(h, m) => {
-            let (lh, lm, ls, lms) = local_time(now);
-            (now + next_occurrence(((lh * 60 + lm) * 60 + ls) * 1000 + lms, h, m), "alarm")
-        }
-    };
-    db.0.lock()
-        .unwrap()
-        .execute(
-            "INSERT INTO timers(label, due_at, kind, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![label, due, kind, now],
-        )
-        .map_err(e)?;
+    insert(&db.0.lock().unwrap(), when, &label, now_ms()).map_err(e)?;
     changed(&app);
     Ok(())
 }
 
+/// The Timers page creator: a duration (`ms`) or an alarm time (`at` = [h, m]), plus an optional label.
+#[tauri::command]
+pub fn timer_create(app: AppHandle, db: State<Db>, ms: Option<i64>, at: Option<(u32, u32)>, label: String) -> R<()> {
+    let when = match (ms, at) {
+        (Some(ms), None) if ms <= 0 => return Err("Set a duration first".into()),
+        (Some(ms), None) if ms > 7 * DAY_MS => return Err("Timers are limited to 7 days".into()),
+        (Some(ms), None) => When::In(ms),
+        (None, Some((h, m))) if h < 24 && m < 60 => When::At(h, m),
+        (None, Some(_)) => return Err("Not a valid time of day".into()),
+        _ => return Err("Give either a duration or a time".into()),
+    };
+    if label.chars().count() > 200 {
+        return Err("Labels are limited to 200 characters".into());
+    }
+    insert(&db.0.lock().unwrap(), when, &label, now_ms()).map_err(e)?;
+    changed(&app);
+    Ok(())
+}
+
+/// +1 min / +5 min on a running or paused timer or alarm.
+#[tauri::command]
+pub fn timer_extend(app: AppHandle, db: State<Db>, id: i64, ms: i64) -> R<()> {
+    if !(1..=DAY_MS).contains(&ms) {
+        return Err("Can add 1 s to 24 h".into());
+    }
+    let ok = extend(&db.0.lock().unwrap(), id, ms).map_err(e)?;
+    changed(&app);
+    if ok { Ok(()) } else { Err("That timer isn't running any more".into()) }
+}
+
+#[tauri::command]
+pub fn timer_pause(app: AppHandle, db: State<Db>, id: i64) -> R<()> {
+    let ok = pause(&db.0.lock().unwrap(), id, now_ms()).map_err(e)?;
+    changed(&app);
+    if ok { Ok(()) } else { Err("That timer isn't running any more".into()) }
+}
+
+#[tauri::command]
+pub fn timer_resume(app: AppHandle, db: State<Db>, id: i64) -> R<()> {
+    let ok = resume(&db.0.lock().unwrap(), id, now_ms()).map_err(e)?;
+    changed(&app);
+    if ok { Ok(()) } else { Err("That timer isn't paused any more".into()) }
+}
+
 #[tauri::command]
 pub fn timer_cancel(app: AppHandle, db: State<Db>, id: i64) -> R<()> {
-    db.0.lock().unwrap().execute("DELETE FROM timers WHERE id = ?1 AND state = 'active'", [id]).map_err(e)?;
+    db.0.lock().unwrap().execute("DELETE FROM timers WHERE id = ?1 AND state IN ('active', 'paused')", [id]).map_err(e)?;
     changed(&app);
     Ok(())
 }
@@ -348,7 +436,7 @@ pub fn timer_dismiss(app: AppHandle, db: State<Db>, id: i64) -> R<()> {
 /// Clears the history (fired and dismissed).
 #[tauri::command]
 pub fn timer_clear(app: AppHandle, db: State<Db>) -> R<()> {
-    db.0.lock().unwrap().execute("DELETE FROM timers WHERE state != 'active'", []).map_err(e)?;
+    db.0.lock().unwrap().execute("DELETE FROM timers WHERE state IN ('fired', 'dismissed')", []).map_err(e)?;
     changed(&app);
     Ok(())
 }
@@ -428,5 +516,37 @@ mod tests {
         assert_eq!(tray_status((2, 1)), (Some(crate::Level::Red), "1 timer done, 2 timers running".into()));
         assert_eq!(fmt_dur(90 * M), "1 h 30 min");
         assert_eq!(fmt_dur(90_000), "1 min 30 s");
+    }
+
+    #[test]
+    fn extend_pause_resume() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        migrate(&c).unwrap(); // the left_ms column is added once
+        insert(&c, When::In(10 * M), "tea", 0).unwrap();
+        let id = c.last_insert_rowid();
+        let get = |c: &Connection| query(c, "WHERE id = ?1", [id]).unwrap().remove(0);
+        assert!(extend(&c, id, 5 * M).unwrap());
+        assert_eq!((get(&c).due_at, get(&c).left_ms), (15 * M, None), "+5 min on a running timer");
+        // Pause at 4 min: 11 min left, not counted as running, never fires.
+        assert!(pause(&c, id, 4 * M).unwrap());
+        assert_eq!((get(&c).state.as_str(), get(&c).left_ms), ("paused", Some(11 * M)));
+        assert!(!pause(&c, id, 5 * M).unwrap(), "already paused");
+        assert_eq!(tray_counts(&c).unwrap(), (0, 0));
+        assert!(fire_due(&c, 60 * M).unwrap().0.is_empty(), "a paused timer doesn't fire");
+        assert!(extend(&c, id, M).unwrap());
+        assert_eq!(get(&c).left_ms, Some(12 * M), "+1 min while paused");
+        assert_eq!(list(&c).unwrap()[0].state, "paused");
+        // Resume at 30 min: due in its 12 min left; the toast's duration (due - created) is 10 + 5 + 1, without the pause.
+        assert!(resume(&c, id, 30 * M).unwrap());
+        let t = get(&c);
+        assert_eq!((t.state.as_str(), t.due_at, t.left_ms, t.due_at - t.created_at), ("active", 42 * M, None, 16 * M));
+        assert!(!resume(&c, id, 31 * M).unwrap(), "not paused");
+        // Alarms can be extended but not paused; finished timers neither.
+        insert(&c, When::At(14, 30), "", 0).unwrap();
+        let alarm = c.last_insert_rowid();
+        assert!(!pause(&c, alarm, 0).unwrap());
+        fire_due(&c, 100 * M).unwrap();
+        assert!(!extend(&c, id, M).unwrap() && !pause(&c, id, 0).unwrap());
     }
 }

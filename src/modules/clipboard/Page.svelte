@@ -3,6 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount, tick } from 'svelte';
   import Icon from '../../lib/Icon.svelte';
+  import Splitter from '../../lib/Splitter.svelte';
   import { relTime } from '../../lib/types';
   import { kindLabel, title, type Clip, type Collection } from './types';
 
@@ -18,6 +19,8 @@
   let editName = $state('');
   let detail = $state<{ text: string; html: string | null; img: string | null }>({ text: '', html: null, img: null });
   let table: HTMLDivElement;
+  let navW = $state(190);
+  let asideW = $state(280);
 
   const sorted = $derived(asc ? [...clips].reverse() : clips);
   const sel = $derived(clips.find((c) => c.id === selId) ?? null);
@@ -52,8 +55,9 @@
     (async () => {
       const [text, html] = await invoke<[string, string | null]>('clip_detail', { id: c.id });
       if (c.kind === 'image') {
-        const buf = await invoke<ArrayBuffer>('clip_image', { id: c.id });
-        url = URL.createObjectURL(new Blob([buf], { type: 'image/png' }));
+        // ArrayBuffer over the IPC protocol; a number[] if IPC ever falls back to postMessage (the 0.2.0 bug): both work.
+        const buf = await invoke<ArrayBuffer | number[]>('clip_image', { id: c.id });
+        url = URL.createObjectURL(new Blob([new Uint8Array(buf)], { type: 'image/png' }));
       }
       if (selId === c.id) detail = { text, html, img: url };
     })();
@@ -112,7 +116,7 @@
 
 <svelte:window {onkeydown} />
 
-<div class="page">
+<div class="page" style:grid-template-columns="{navW}px auto minmax(0, 1fr) auto {asideW}px">
   <nav>
     <button class:active={filter === 'recent'} onclick={() => (filter = 'recent')}>
       <Icon name="clock" /> <span class="grow">Recent</span> <span class="muted">{counts.recent}</span>
@@ -144,6 +148,7 @@
         onkeydown={(e) => (e.key === 'Enter' ? saveCollection() : e.key === 'Escape' ? (editing = null) : null)} />
     {/if}
   </nav>
+  <Splitter bind:size={navW} id="clip.nav" def={190} min={140} max={360} label="Resize collections" />
 
   <section class="center">
     <input class="search" bind:value={query} placeholder="Search clipboard…" spellcheck="false" aria-label="Search clipboard" />
@@ -153,10 +158,9 @@
       <button class="c-date" onclick={() => (asc = !asc)} title="Sort by time">Date {asc ? '↑' : '↓'}</button>
     </div>
     <div class="tbody" bind:this={table} role="listbox" aria-label="Clips">
-      {#each sorted as c, i (c.id)}
+      {#each sorted as c (c.id)}
         <div class="row" class:sel={c.id === selId} role="option" aria-selected={c.id === selId} tabindex="-1"
           onclick={() => (selId = c.id)} ondblclick={() => copy(c)} onkeydown={() => {}}>
-          <span class="bar" class:new={i === 0 && !asc && filter === 'recent' && !query}></span>
           <span class="c-title ellipsis"><Icon name={c.kind} /> {title(c) || '(empty)'}{#if c.pinned}&nbsp;<span class="pin"><Icon name="pin" size={11} /></span>{/if}</span>
           <span class="c-type muted">{kindLabel[c.kind]}</span>
           <span class="c-date muted" title={new Date(c.created_at).toLocaleString()}>{relTime(c.created_at, now)}</span>
@@ -166,6 +170,7 @@
       {/each}
     </div>
   </section>
+  <Splitter bind:size={asideW} id="clip.preview" def={280} min={200} max={640} after label="Resize preview" />
 
   <aside>
     {#if sel}
@@ -206,8 +211,8 @@
 </div>
 
 <style>
-  .page { display: grid; grid-template-columns: 190px 1fr 280px; height: 100%; min-height: 0; }
-  nav { border-right: 1px solid var(--border); padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+  .page { display: grid; height: 100%; min-height: 0; }
+  nav { min-width: 0; padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
   nav button { display: flex; align-items: center; gap: 8px; text-align: left; padding: 6px 8px; }
   nav .active, nav button.active { background: var(--card-sel); }
   .grow { flex: 1; min-width: 0; }
@@ -220,21 +225,19 @@
 
   .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 10px; gap: 8px; }
   .thead, .row { display: grid; grid-template-columns: 1fr 70px 100px; align-items: center; gap: 8px; }
-  .thead { padding: 0 10px 0 14px; font-size: 11px; color: var(--muted); }
+  .thead { padding: 0 10px; font-size: 11px; color: var(--muted); }
   .thead button { text-align: left; padding: 2px 0; color: var(--muted); }
   .tbody { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
   .row {
-    position: relative; flex-shrink: 0; padding: 7px 10px 7px 14px; background: var(--card);
+    flex-shrink: 0; padding: 7px 10px; background: var(--card);
     border-radius: 8px; cursor: default; transition: background var(--fast);
   }
   .row:hover { background: var(--card-hover); }
   .row.sel { background: var(--card-sel); }
-  .bar { position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--grey); }
-  .bar.new { background: var(--green); }
   .c-title { display: flex; align-items: center; gap: 6px; }
   .pin { color: var(--amber); display: inline-flex; }
 
-  aside { border-left: 1px solid var(--border); padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  aside { min-width: 0; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   .actions { display: flex; gap: 4px; flex-wrap: wrap; }
   .actions button { display: flex; align-items: center; gap: 4px; background: var(--card); }
   .actions button:hover { background: var(--card-hover); }

@@ -173,7 +173,7 @@ unsafe fn read_open() -> Option<Raw> {
 }
 
 /// CF_DIB (BITMAPINFO + pixels) -> PNG, by prepending a BMP file header and letting `image` decode it.
-fn dib_to_png(dib: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+pub(super) fn dib_to_png(dib: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     if dib.len() < 40 {
         return None;
     }

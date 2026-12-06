@@ -1,30 +1,36 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
   import Icon from '../../lib/Icon.svelte';
   import { ticker } from '../timers/types';
-  import { progress, track, type Control, type NowPlaying } from './types';
+  import { control, progress, track, type Control, type NowPlaying } from './types';
 
   // big: the Overview's "Now playing" (larger cover, album line, stays visible when nothing plays).
-  let { big = false }: { big?: boolean } = $props();
-  let np = $state<NowPlaying | null>(null);
+  // session: show this session (Media page list) instead of following the current one; controls target it.
+  let { big = false, session }: { big?: boolean; session?: NowPlaying } = $props();
+  let current = $state<NowPlaying | null>(null);
+  const np = $derived(session ?? current);
   let error = $state('');
   let now = $state(Date.now());
 
-  onMount(() => track((v) => ((np = v), (error = ''), (now = Date.now()))));
+  onMount(() => {
+    if (!session) return track((v) => ((current = v), (error = ''), (now = Date.now())));
+  });
+  $effect(() => {
+    if (session) now = Date.now(); // a fresh report: restart the extrapolation from it
+  });
 
   // Extrapolate the position once a second, only while something plays and the window is visible.
   $effect(() => {
     if (np?.playing && np.timeline) return ticker(() => (now = Date.now()));
   });
 
-  const run = (cmd: Control) => invoke(cmd).then(() => (error = ''), (e) => (error = String(e)));
+  const run = (cmd: Control) => control(cmd, session?.id).then(() => (error = ''), (e) => (error = String(e)));
   const sub = $derived(np ? [np.artist, np.title ? np.app : ''].filter(Boolean).join(' · ') : '');
 </script>
 
 {#if np}
   <div class="card" class:big class:playing={np.playing}>
-    {#if big}<h3>Now playing</h3>{/if}
+    {#if big && !session}<h3>Now playing</h3>{/if}
     <div class="row">
       <div class="cover">
         {#if np.cover}<img src={np.cover} alt="" />{:else}<Icon name="music" size={big ? 32 : 22} />{/if}
