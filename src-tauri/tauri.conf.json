@@ -1,0 +1,55 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Toolbelt",
+  "version": "0.2.0",
+  "identifier": "dev.toolbelt.app",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "flyout",
+        "title": "Toolbelt",
+        "width": 380,
+        "height": 560,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": false
+      },
+      {
+        "label": "main",
+        "title": "Toolbelt",
+        "width": 900,
+        "height": 560,
+        "minWidth": 640,
+        "minHeight": 400,
+        "visible": false,
+        "center": true
+      }
+    ],
+    "security": { "csp": "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'" }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY5NDEyRUI5RjUwRDBENkYKUldSdkRRMzF1UzVCYVNwbk9vbzl6OEZPdU5kU0xtR1NxK1hCbEZlbDUzVzVRR0FqdDNlR3hVRWsK",
+      "endpoints": ["https://github.com/Alxtoo/toolbelt/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}

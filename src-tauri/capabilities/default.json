@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for Toolbelt windows",
+  "windows": ["flyout", "main"],
+  "permissions": ["core:default"]
+}

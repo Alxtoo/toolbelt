@@ -1,0 +1,92 @@
+# Toolbelt — Specification (v1, agreed 2026-12-05)
+
+A small Windows 11 tray app: one place for everyday micro-tools. First goal: replace ClipClip.
+Local-only, starts fast, ~0% CPU idle. UI language: English.
+
+## Stack
+
+- **Tauri 2** (Rust core) + **Svelte 5 + TypeScript + Vite** frontend, **pnpm**.
+- SQLite via `rusqlite` (bundled) for persisted data. Config: TOML in `%APPDATA%\Toolbelt\config.toml`.
+- Secrets (later: Gmail) in Windows Credential Manager via `keyring`. Never in config, DB or logs.
+- Target: Windows 11 only for v1.
+
+## Windows / surfaces
+
+| Surface | Opened by | Content |
+|---|---|---|
+| **Flyout** (~320×440, borderless, rounded, dark, anchored bottom-right above tray) | Tray single-click, global hotkey (`Ctrl+Shift+Space`, configurable) | Module cards + search box focused. Hides on blur / `Esc`. |
+| **Main window** (~900×560, normal resizable window) | Tray double-click, "Open Toolbelt" in tray menu / flyout | Full UI per module. Clipboard: left sidebar (Recent, Pinned, Collections), table (Title, Type, Date/time relative), search, preview pane. |
+| **Tray menu** (right-click) | — | Open, Settings, Keep awake ✓, Start with Windows ✓, Quit |
+
+Look: dark panel, rows as cards with a colored left accent bar. Accent semantics everywhere:
+green = OK/new, amber = running/pending, red = alert/error, grey = idle. Animations ≤120 ms.
+
+## Icons (agreed 2026-12-05)
+
+- **App/tray mark: "card stack"**: the panel in miniature, a front card with a green accent bar and two lines behind it.
+  Master: `design/mark.svg` (24×24, `currentColor` strokes, green bar fixed `#3ccf8e`).
+  Tune it to the pixel grid at 16/20/24/32 px so it stays crisp.
+- **Tray variants:** white glyph for a dark taskbar, black glyph for a light one. Switch when the Windows theme changes.
+- **Tray status dot** (bottom-right, outlined in the taskbar color): none = idle, green = new verification code, amber = timer running, red = alarm fired / alert. Highest severity wins.
+- **Sources:** `design/mark.svg` (master) and `scripts/icons.mjs` (per-size pixel grids); `pnpm icons` regenerates the app icons, `src-tauri/icons/tray/*` and `design/contact-sheet.png`.
+- **In-app glyphs: Lucide** (ISC licence) only, single color (`currentColor`). Color comes only from the accent semantics. No third-party brand logos.
+
+## Requirements
+
+### Core (M0)
+- **C-1** Tray icon; single-click toggles flyout; double-click opens main window (and hides flyout).
+- **C-2** Global hotkey opens flyout with search focused in <150 ms.
+- **C-3** Start with Windows toggle; single instance (second launch shows flyout).
+- **C-4** Settings view; each module can be enabled/disabled in config.
+
+### Clipboard (M1) — replaces ClipClip
+- **CB-1** Event-driven capture (`WM_CLIPBOARDUPDATE`, no polling) of text, HTML (stored as text + html), file lists, images. Last N items (default 500) in SQLite; survives restart. Consecutive duplicates collapsed (bump timestamp).
+- **CB-2** Search (substring, case-insensitive), pin/unpin, delete, collections (user-named folders). `Enter`/double-click on an item: put it on the clipboard and paste into the previously focused window (flyout) or just copy (main window).
+- **CB-3** Never store entries carrying `ExcludeClipboardContentFromMonitorProcessing`, or `CanIncludeInClipboardHistory` = 0 (password managers set these).
+- **CB-4** Keyboard: type to search, ↑↓, `Enter`, `Delete`, `Ctrl+P` pin, `Esc`.
+
+### Timers & alarms (M2)
+- **AL-1** Quick-add: `25m`, `10m tea`, `1h30 laundry`, `14:30 meeting`. Windows toast + sound. Persist across restart.
+
+### Gmail verification codes (M3)
+- **MC-1** IMAP IDLE on Gmail (app password, needs Google 2FA). One account. New code visible within 5 s.
+- **MC-2** Extract code (4–8 chars, digits or uppercase alnum with a digit) close to an explicit code word: code, verification, vérification, OTP, passcode, PIN, one-time password (subject: within 40 chars). Generic words like "sign-in"/"login" don't count. Lowercase alnum only right after a code word. Auto-copy, toast, card with draining expiry bar; cleared from memory/UI after 10 min. Codes are never persisted.
+- **MC-3** App password in Credential Manager only: one fixed entry (`gmail.Toolbelt`) holds address + app password and is the source of truth; config keeps the address for display. Replace overwrites it, Forget deletes it. Forget/replace return only after the old session can no longer copy or toast.
+- **MC-4** Mailbox access is read-only in practice: open INBOX with EXAMINE and fetch with BODY.PEEK, so mail is never changed or marked read. TLS with certificate checks always on. Logs never contain passwords, codes or mail content.
+- **MC-5** Auto-copy marks the clipboard data as excluded from history (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`=0), so codes never reach Toolbelt's own history or Windows Win+V. Toasts never contain the code (Windows stores toast content on disk): "Code from <sender> copied", expiring after 10 min. At expiry the clipboard is cleared if it still holds that code.
+- Auth choice (2026-12-06): IMAP + app password for now. Later upgrade path: Gmail API `gmail.readonly` with OAuth (only the fetch layer changes).
+
+### Media (M4)
+- **MD-1** Now-playing strip via Windows SMTC (works for YTM in browser): title, artist, play/pause, next, previous.
+
+### Utilities (M5)
+- **AW-1** Keep-awake toggle: a power request (system + display required) held while on; off at every start, never persisted. Toggle in the flyout header (coffee, amber when on), the tray menu ("Keep awake" ✓) and the Overview; all stay in sync. Amber tray dot while on.
+- **SP-1** Scratchpad: one plain-text note in SQLite, autosaved ~500 ms after typing stops, max 1 MB (larger input is rejected, previous text kept). Sidebar page (full height) and an Overview card; an edit on one surface never overwrites text being typed on the other.
+- **OC-1** Screenshot OCR: hotkey (default `Ctrl+Alt+Shift+T`, configurable) or button opens a frozen, dimmed overlay of the monitor under the cursor; drag a rectangle; Windows.Media.Ocr (user-profile languages, else English) reads it locally; the text is copied as a normal copy and a toast says "Text copied (N chars)" (never the text) or that none was found. `Esc`, right-click or switching away cancels. The capture stays in memory only and is dropped when the overlay closes.
+- **CP-1** Color picker: hotkey (default `Ctrl+Alt+Shift+C`) or button opens the same overlay with a magnifier loupe (zoomed pixels + hex). Click copies `#RRGGBB` and adds it to a history (SQLite, last 24, a re-pick moves to the top). "Colors" page: history swatches, click copies the hex, "rgb" copies `rgb(r, g, b)`, Clear empties the history.
+
+### Non-functional
+- **NF-1** Idle CPU ≈ 0%; target RAM < 120 MB total (WebView2 included).
+- **NF-2** No telemetry. Network only to the configured mail server (M3) and to github.com for update checks/downloads (UP-1, can be turned off). OCR and the converter run locally.
+
+### Updates & utilities (v0.2, 2026-12-06)
+- **UP-1** Auto-update via tauri-plugin-updater from the GitHub release's `latest.json` (minisign-signed; public key in `tauri.conf.json`, private key never in the repo). `check_updates` (default on): check 15 s after start, then every 24 h; a newer version gives one toast per version per run ("Toolbelt <v> is available"). Settings → Updates: current version, Check now, "Install <v> and restart" (download progress, passive NSIS install, relaunch), readable errors (offline, no release manifest yet, bad signature). Never installs without a click.
+- **CV-1** Converter (`convert`, frontend-only, no network): `<number> <unit> to|in <unit>` for length, mass, temperature, volume, speed, area, data (KB = 1000 B, KiB = 1024 B; case-insensitive, so `mb` is a megabyte, bits are `mbit`) and duration; time zones `14:30 paris to tokyo`, `9am new york in london`, `now in tokyo` (IANA names and their cities, UTC±N, common abbreviations mapped to DST-aware zones). No currency. "Convert" page; in the flyout, a search that parses shows one green "= result" row on top (Enter/click copies it as a normal copy).
+- **HK-1** Hotkey errors name the hotkey and its purpose and say why: not a valid hotkey, already used by another app, or the same as another Toolbelt hotkey. Saving re-registers only changed hotkeys (rollback on failure); startup failures show next to the field.
+- Flyout placement (2026-12-06): sized in logical px (380×560) for the monitor it opens on, bottom-right of that monitor's work area (12 px margin, clamped). It opens on the monitor under the cursor: the tray's for a tray click, where you work for the hotkey. Re-applied on DPI changes.
+
+## Out of scope (v1)
+Sync between machines, macOS/Linux, runtime plugins (DLL/WASM), multiple mail accounts, i18n.
+
+## Extensibility
+Modules are compiled in. Adding one = a Rust module (`src-tauri/src/modules/<name>.rs`, its commands + background task) + a Svelte folder (`src/modules/<name>/` with `Card.svelte` for the flyout and `Page.svelte` for the main window) + one registration line on each side + an `enabled` flag in config.
+
+## Milestones
+M0 shell → M1 clipboard → M2 timers → M3 Gmail codes → M4 media → M5 utilities (keep-awake, scratchpad, screenshot OCR, color picker).
+UI pass (agreed 2026-12-06, mockup `design/ui-pass-mockup.html`): flyout 380×560, variant A: media card on top with cover + progress bar, then two tiles (latest code | next timer), then clipboard search + list. Main window: left sidebar (Overview, Clipboard, Timers, Codes, Media, Settings at the bottom) and an Overview home: Now playing (large cover, progress, controls), Latest code, Timers (+ quick add), Recent clips. No "Today" stats card; its slot stays free for a better idea later.
+M5 (2026-12-06): the free Overview slot holds the Scratchpad card; a quick-actions row on top (Keep awake, Copy text from screen, Pick a color); sidebar adds Scratchpad and Colors before Settings.
+v0.2: converter (CV-1, sidebar "Convert" before Settings), auto-update (UP-1), clearer hotkey errors (HK-1), mixed-DPI flyout fix.
+
+## Workflow
+Fast iteration. Verify each milestone by building and running it; no review rounds for small cosmetic issues.
+Independent review only for security-sensitive parts (CB-3, M3 credentials/mail handling).

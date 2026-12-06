@@ -1,0 +1,29 @@
+{
+  "name": "toolbelt",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "node --test \"scripts/*.test.mjs\"",
+    "tauri": "tauri",
+    "icons": "node scripts/icons.mjs",
+    "release:manifest": "node scripts/release-manifest.mjs"
+  },
+  "dependencies": {
+    "@lucide/svelte": "1.77.0",
+    "@tauri-apps/api": "^2.12.5"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tauri-apps/cli": "^2",
+    "@tsconfig/svelte": "^5.0.9",
+    "svelte": "^5",
+    "svelte-check": "^4.7.9",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.1"
+  }
+}

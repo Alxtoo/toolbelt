@@ -1,0 +1,63 @@
+# Toolbelt
+
+A small Windows 11 tray app that gathers everyday micro-tools in one place: a clipboard manager, Gmail verification codes, timers and alarms, now-playing media, keep-awake, a scratchpad, screenshot OCR, a color picker and a unit / time-zone converter. Everything stays local; the only network connections are to your Gmail account (only if you set it up) and to github.com to check for updates (can be turned off in Settings).
+
+## Install
+
+Download `Toolbelt_<version>_x64-setup.exe` from Releases and run it. It installs per user, so no admin rights are needed.
+The installer isn't signed yet, so Windows SmartScreen shows a warning on the first run: choose **More info → Run anyway**.
+
+## Use
+
+- **Tray icon:** click it to open the small panel, double-click it for the full window, right-click it for the menu (Open, Settings, Keep awake, Start with Windows, Quit).
+- **Hotkeys** (change them in Settings):
+
+  | Hotkey | Action |
+  |---|---|
+  | `Ctrl+Shift+Space` | Open the panel |
+  | `Ctrl+Alt+Shift+T` | Copy text from the screen |
+  | `Ctrl+Alt+Shift+C` | Pick a color |
+
+- **Clipboard:** type to search, `↑` `↓` to move, `Enter` to paste into the window you were in, `Ctrl+P` to pin, `Delete` to remove. Password managers' copies are never stored.
+- **Timers:** type `25m`, `10m tea`, `1h30 laundry` or `14:30 meeting`.
+- **Gmail codes:**
+  1. Turn on 2-Step Verification for your Google account.
+  2. Create an app password at <https://myaccount.google.com/apppasswords>.
+  3. Enter your address and that app password under Settings → Codes.
+
+  New codes are copied automatically and cleared after 10 minutes. The password is stored in Windows Credential Manager, and Toolbelt only reads mail (it never marks it read).
+- **Convert:** type `10 km to mi`, `72f in c`, `1.5 GB to MiB`, `14:30 paris to tokyo` or `now in tokyo` on the Convert page, or straight into the panel's search box: the result shows on top, `Enter` copies it.
+- **Updates:** Toolbelt checks GitHub once a day and shows a notification when a new version is out. Install it from Settings → Updates; nothing is installed without your click.
+- **Modules:** each one can be turned off in Settings.
+
+Data lives in `%APPDATA%\Toolbelt` (`toolbelt.db`, `config.toml`).
+
+## Build
+
+You need Rust 1.90 or newer, Node with pnpm, and the WebView2 runtime (already on Windows 11).
+
+```sh
+pnpm install
+pnpm tauri dev      # run in development
+pnpm test           # converter and media unit tests
+cd src-tauri && cargo test
+```
+
+### Release
+
+Updates are signed with a minisign key. The public key is in `src-tauri/tauri.conf.json`; the private key lives outside the repo, by default in `%USERPROFILE%\.tauri\toolbelt-updater.key` (no password). **Back it up somewhere safe: losing it means installed copies can't update any more** (they only accept updates signed with it). Never commit it.
+
+1. Bump `version` in `src-tauri/tauri.conf.json` (and `package.json` / `Cargo.toml`).
+2. Build and sign (PowerShell):
+
+   ```powershell
+   # the key file's path or its contents; the Tauri 2 CLI doesn't read TAURI_SIGNING_PRIVATE_KEY_PATH
+   $env:TAURI_SIGNING_PRIVATE_KEY = "$env:USERPROFILE\.tauri\toolbelt-updater.key"
+   pnpm tauri build
+   pnpm release:manifest
+   ```
+
+   This produces, in `<target>/release/bundle/nsis` (`<target>` = `CARGO_TARGET_DIR` or `src-tauri/target`): `Toolbelt_<version>_x64-setup.exe`, its `.sig`, and `latest.json`.
+3. Create the GitHub release `v<version>` and upload `Toolbelt_<version>_x64-setup.exe` and `latest.json`. Installed copies read `https://github.com/Alxtoo/toolbelt/releases/latest/download/latest.json`, so the release must be the latest one (not a draft or pre-release) and the repository public.
+
+`docs/SPEC.md` is the specification; it explains how to add a module.

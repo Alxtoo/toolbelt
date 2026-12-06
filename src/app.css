@@ -1,0 +1,41 @@
+:root {
+  --bg: #121317;
+  --panel: #17181d;
+  --card: #1f2127;
+  --card-hover: #262931;
+  --card-sel: #2c3039;
+  --border: #2c2f37;
+  --text: #e6e8ec;
+  --muted: #8b909b;
+  --green: #34d378;
+  --amber: #f2b33d;
+  --red: #ef5a5a;
+  --grey: #5a5f6a;
+  --focus: #4c8dff;
+  --radius: 10px;
+  --fast: 100ms;
+  color-scheme: dark;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  color: var(--text);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
+body.flyout, html:has(body.flyout) { background: transparent; }
+#app { height: 100%; }
+button {
+  font: inherit; color: inherit; background: none; border: 0; cursor: pointer;
+  border-radius: 6px; padding: 4px 6px; transition: background var(--fast);
+}
+button:hover { background: var(--card-hover); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+input, select {
+  font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px 10px; outline: none;
+}
+input:focus { border-color: var(--focus); }
+.muted { color: var(--muted); }
+.ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #33363f; border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
