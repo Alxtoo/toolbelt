@@ -241,4 +241,29 @@ mod tests {
         assert_eq!(scrub(&"y".repeat(2000)).chars().count(), MAX_LINE);
         assert_eq!(scrub("unterminated \"secret"), "unterminated \"…");
     }
+
+    /// A known secret pushed through the real error paths (config parse, logln with wrapped errors, frontend
+    /// errors, a formatted panic) never reaches the log file; the context around it does.
+    #[test]
+    fn secrets_never_reach_the_log() {
+        const S: &str = "Hunter2Secret";
+        let d = test_dir("logsecret");
+        let g = capture(&d);
+        init(d.clone());
+        crate::config::parse(&format!("history_limit = \"{S}\"\n"));
+        crate::config::parse(&format!("history_limit = 1\n{S} = = 3\n"));
+        crate::logln!("mail: login failed: server said \"{S}\" for {S}@gmail.com via https://x.test/{S}");
+        crate::data::log_frontend_error(format!("Error {S}"), format!("note text {S}"));
+        let _ = std::panic::catch_unwind(|| panic!("clipboard text: {}", S));
+        let _ = std::panic::catch_unwind(|| panic!("literal panic"));
+        *LOG.lock().unwrap() = None; // closes the file before reading/removing it
+        let _ = std::panic::take_hook();
+        drop(g);
+        let log = read_all(&d);
+        assert!(!log.contains(S), "{log}");
+        for ctx in ["config.toml invalid at line 1", "config.toml invalid at line 2", "mail: login failed", "frontend: ? at ?", "(message not logged)", "literal panic"] {
+            assert!(log.contains(ctx), "missing {ctx:?} in {log}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

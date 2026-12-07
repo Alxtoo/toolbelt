@@ -50,23 +50,17 @@ const V_SEALED: i64 = 1;
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "PRAGMA foreign_keys = ON;
-         CREATE TABLE IF NOT EXISTS clips(
-            id INTEGER PRIMARY KEY,
-            kind TEXT NOT NULL,          -- text | html | files | image
-            text TEXT NOT NULL,          -- plain text / newline-joined paths / image label (v = 1: sealed BLOB)
-            html TEXT,                   -- (v = 1: sealed BLOB)
-            data BLOB,                   -- PNG for images (v = 1: sealed)
-            pinned INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL  -- unix ms
-         );
-         CREATE INDEX IF NOT EXISTS clips_created ON clips(created_at);
-         CREATE TABLE IF NOT EXISTS collections(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
-         CREATE TABLE IF NOT EXISTS collection_items(
-            collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-            clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
-            PRIMARY KEY(collection_id, clip_id)
-         );",
+        &format!(
+            "PRAGMA foreign_keys = ON;
+             {CLIPS}
+             CREATE INDEX IF NOT EXISTS clips_created ON clips(created_at);
+             CREATE TABLE IF NOT EXISTS collections(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS collection_items(
+                collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+                clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
+                PRIMARY KEY(collection_id, clip_id)
+             );"
+        ),
     )?;
     // 0.6 (CB-5): row format and keyed content hash. Existing rows are plaintext (v = 0) until encrypt_legacy.
     let has = |col: &str| conn.query_row("SELECT count(*) FROM pragma_table_info('clips') WHERE name = ?1", [col], |r| r.get::<_, i64>(0)).map(|n| n > 0);
@@ -76,7 +70,45 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if !has("mac")? {
         conn.execute_batch("ALTER TABLE clips ADD COLUMN mac BLOB")?;
     }
+    autoincrement(conn)?;
     crypt::migrate(conn)
+}
+
+const CLIPS: &str = "CREATE TABLE IF NOT EXISTS clips(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, -- never reused (L2): a stale selection can't act on a newer clip
+    kind TEXT NOT NULL,          -- text | html | files | image
+    text TEXT NOT NULL,          -- plain text / newline-joined paths / image label (v = 1: sealed BLOB)
+    html TEXT,                   -- (v = 1: sealed BLOB)
+    data BLOB,                   -- PNG for images (v = 1: sealed)
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL, -- unix ms
+    v INTEGER NOT NULL DEFAULT 0, -- row format, see V_SEALED
+    mac BLOB                     -- keyed hash of the content (dedupe)
+);";
+
+/// L2: rebuilds a pre-0.6 `clips` table (plain INTEGER PRIMARY KEY, which reuses the highest deleted id) with
+/// AUTOINCREMENT, in one transaction (SQLite's documented table-rebuild steps; ids and collections are kept).
+fn autoincrement(conn: &Connection) -> rusqlite::Result<()> {
+    let sql: String = conn.query_row("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'clips'", [], |r| r.get(0))?;
+    if sql.to_ascii_uppercase().contains("AUTOINCREMENT") {
+        return Ok(());
+    }
+    conn.execute_batch("PRAGMA foreign_keys = OFF")?; // no-op inside a transaction, so set before it
+    let r = (|| {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(&format!(
+            "{}
+             INSERT INTO clips_new(id, kind, text, html, data, pinned, created_at, v, mac)
+               SELECT id, kind, text, html, data, pinned, created_at, v, mac FROM clips;
+             DROP TABLE clips;
+             ALTER TABLE clips_new RENAME TO clips;
+             CREATE INDEX IF NOT EXISTS clips_created ON clips(created_at);",
+            CLIPS.replace("clips(", "clips_new(")
+        ))?;
+        tx.commit()
+    })();
+    conn.execute_batch("PRAGMA foreign_keys = ON")?;
+    r
 }
 
 pub(crate) fn now_ms() -> i64 {
@@ -407,16 +439,41 @@ pub fn clip_copy(db: State<Db>, keys: State<Keys>, id: i64) -> R<()> {
 }
 
 /// Flyout: put the item on the clipboard, hide the flyout, refocus the previous window, Ctrl+V.
+/// H2: Ctrl+V only once that window is in the foreground again and the clipboard still holds this item (checked
+/// right before sending); otherwise nothing is sent, a toast says why, and the item stays on the clipboard.
 #[tauri::command]
 pub async fn clip_paste(app: AppHandle, id: i64) -> R<()> {
     let cap = load(&app.state::<Db>().0.lock().unwrap(), &app.state::<Keys>(), id)?;
     win::write(&cap)?;
+    let ours = win::our_sequence();
     crate::hide_flyout_now(&app);
-    let prev = app.state::<AppState>().prev_foreground.load(std::sync::atomic::Ordering::SeqCst);
-    if prev != 0 {
-        win::focus(prev);
-        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-        win::send_ctrl_v();
+    let target = app.state::<AppState>().prev_foreground.load(std::sync::atomic::Ordering::SeqCst);
+    if target != 0 {
+        win::focus(target);
+        for _ in 0..30 {
+            if win::foreground() == target {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await; // let the target settle its focus
+    }
+    match win::paste_guard(target, win::foreground(), ours, win::sequence()) {
+        Ok(()) => win::send_ctrl_v(),
+        Err(why) => {
+            logln!("clipboard: paste not sent ({why:?})");
+            let body = match why {
+                win::PasteBlock::NoTarget => "No window to paste into.",
+                win::PasteBlock::NotFocused => "Couldn't switch back to the window.",
+                win::PasteBlock::ClipboardChanged => "The clipboard changed in the meantime.",
+            };
+            let xml = format!(
+                r#"<toast><visual><binding template="ToastGeneric"><text>Not pasted</text><text>{body} The item is on the clipboard: press Ctrl+V.</text></binding></visual><audio silent="true"/></toast>"#
+            );
+            if let Err(e) = super::timers::show_toast(&app, &xml, None) {
+                logln!("clipboard: paste toast failed: {e}");
+            }
+        }
     }
     Ok(())
 }
@@ -552,7 +609,7 @@ mod tests {
         win::test_window();
         let ours = win::write_private("TB-TEST-482913", &|| true).unwrap();
         assert_eq!(win::read_text().as_deref(), Some("TB-TEST-482913"), "the text itself is on the clipboard");
-        assert!(win::read().is_none(), "CB-3 must skip a private write");
+        assert!(win::read(None).is_none(), "CB-3 must skip a private write");
         // MC-5 expiry: cleared only while the clipboard still holds our write (marker nonce).
         assert_eq!(win::clear_if_ours(&ours), Ok(true));
         assert_eq!(win::read_text(), None, "cleared");
@@ -670,6 +727,76 @@ mod tests {
         let l = list(&c, &k, "école", "recent").unwrap();
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].text.chars().count(), 400, "the list shows 400 chars, like substr() did");
+        // Audit L1: both directions.
+        store(&c, &k, &text("au café"), 10, 2).unwrap();
+        store(&c, &k, &text("LE CAFÉ"), 10, 3).unwrap();
+        let hits = |q: &str| list(&c, &k, q, "recent").unwrap().into_iter().map(|x| x.text).collect::<Vec<_>>();
+        assert_eq!(hits("CAFÉ"), ["LE CAFÉ", "au café"]);
+        assert_eq!(hits("café"), ["LE CAFÉ", "au café"]);
+        assert_eq!(hits("Ée"), Vec::<String>::new());
+    }
+
+    /// L2: a deleted id is never handed to a newer clip (fresh tables and rebuilt 0.5 ones).
+    #[test]
+    fn clip_ids_are_not_reused() {
+        let (c, k) = db();
+        store(&c, &k, &text("a"), 10, 1).unwrap();
+        let b = store(&c, &k, &text("b"), 10, 2).unwrap();
+        c.execute("DELETE FROM clips WHERE id = ?1", [b]).unwrap();
+        assert!(store(&c, &k, &text("c"), 10, 3).unwrap() > b);
+
+        let c = legacy_db(); // migrate() rebuilt it
+        c.execute_batch("INSERT INTO collections(id, name) VALUES (1, 'x'); INSERT INTO collection_items VALUES (1, 2);").unwrap();
+        let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE name = 'clips'", [], |r| r.get(0)).unwrap();
+        assert!(sql.contains("AUTOINCREMENT"));
+        let k = crypt::test_keys(&c);
+        assert_eq!(list(&c, &k, "", "recent").unwrap().len(), 5, "rows kept");
+        c.execute("DELETE FROM clips WHERE id = 5", []).unwrap();
+        assert_eq!(store(&c, &k, &text("new"), 100, 9).unwrap(), 6, "5 is not reused");
+        migrate(&c).unwrap(); // idempotent, keeps the collection link
+        assert_eq!(list(&c, &k, "", "collection:1").unwrap()[0].text, "old two");
+        c.execute("DELETE FROM clips WHERE id = 2", []).unwrap();
+        let n: i64 = c.query_row("SELECT count(*) FROM collection_items", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "foreign keys still cascade after the rebuild");
+    }
+
+    /// H2: Ctrl+V only into the intended window while the clipboard still holds our write.
+    #[test]
+    fn paste_guard_decisions() {
+        use win::{paste_guard, PasteBlock::*};
+        assert_eq!(paste_guard(42, 42, Some(7), 7), Ok(()));
+        assert_eq!(paste_guard(0, 42, Some(7), 7), Err(NoTarget), "flyout opened over Toolbelt itself");
+        assert_eq!(paste_guard(0, 0, Some(7), 7), Err(NoTarget));
+        assert_eq!(paste_guard(42, 43, Some(7), 7), Err(NotFocused), "focus didn't come back");
+        assert_eq!(paste_guard(42, 42, Some(7), 8), Err(ClipboardChanged), "a mail code was copied meanwhile");
+        assert_eq!(paste_guard(42, 42, None, 7), Err(ClipboardChanged), "our write was never confirmed");
+    }
+
+    /// M5 caps (checked on headers before copying) and L1 standalone formats.
+    #[test]
+    fn capture_caps_and_formats() {
+        let dib = |w: i32, h: i32| [40u32.to_le_bytes(), w.to_le_bytes().map(|b| b), h.to_le_bytes()].concat();
+        assert!(win::dib_ok(&dib(1920, 1080)));
+        assert!(win::dib_ok(&dib(1920, -1080)), "top-down");
+        assert!(!win::dib_ok(&dib(100_000, 100_000)), "10 GP");
+        assert!(!win::dib_ok(&dib(0, 10)));
+        assert!(!win::dib_ok(&dib(10, 10)[..8]), "truncated");
+        assert!(!win::dib_ok(&[[12u32.to_le_bytes(), [0; 4]].concat(), vec![0; 4]].concat()), "core header");
+        let png = |w: u32, h: u32| [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], &w.to_be_bytes(), &h.to_be_bytes()].concat();
+        assert_eq!(win::png_dims(&png(640, 480)), Some((640, 480)));
+        assert_eq!(win::png_dims(&png(50_000, 50_000)), None);
+        assert_eq!(win::png_dims(&b"GIF89a................."[..]), None);
+        // Restoring a huge or damaged image is refused before the clipboard is opened.
+        assert!(win::prepare(&Captured::Image { png: png(50_000, 50_000), w: 0, h: 0 }).is_err());
+        let (real, ..) = win::dib_to_png(&[dib(1, 1), vec![1, 0, 32, 0], vec![0; 24], vec![1, 2, 3, 0]].concat()).unwrap();
+        let f = win::prepare(&Captured::Image { png: real.clone(), w: 1, h: 1 }).unwrap();
+        assert_eq!((f.len(), f[0].2, &f[1].1), (2, true, &real), "DIB required, PNG as is");
+        assert!(win::prepare(&text("x")).unwrap()[0].2);
+        // HTML-only producers: text from the fragment.
+        let cf = "Version:0.9\r\nStartHTML:1\r\n<html><body><!--StartFragment--><b>Fish &amp; chips</b>&nbsp;<i>&lt;3</i><!--EndFragment--></body></html>";
+        assert_eq!(win::html_text(cf), "Fish & chips <3");
+        assert_eq!(win::html_text("<p>no markers</p>"), "no markers");
+        assert_eq!(win::html_text("<!--StartFragment--><img src=x><!--EndFragment-->"), "", "image-only fragment");
     }
 
     /// A 0.5 database: the old schema with plaintext rows (and one damaged row).

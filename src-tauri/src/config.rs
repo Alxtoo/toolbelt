@@ -119,7 +119,7 @@ pub fn load() -> Config {
 }
 
 /// A malformed file is logged by line only: toml/serde errors quote the offending value (LG-1).
-fn parse(s: &str) -> Config {
+pub(crate) fn parse(s: &str) -> Config {
     toml::from_str(s).unwrap_or_else(|e: toml::de::Error| {
         let line = e.span().map(|r| s[..r.start.min(s.len())].matches('\n').count() + 1);
         crate::logln!("config.toml invalid{}, using defaults", line.map(|l| format!(" at line {l}")).unwrap_or_default());

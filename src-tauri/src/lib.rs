@@ -85,10 +85,8 @@ fn target_monitor(app: &AppHandle) -> Option<Monitor> {
 
 pub fn show_flyout(app: &AppHandle) {
     let Some(w) = app.get_webview_window("flyout") else { return };
-    let fg = foreign_foreground();
-    if fg != 0 {
-        app.state::<AppState>().prev_foreground.store(fg, Ordering::SeqCst);
-    }
+    // H2: set on every open, 0 when Toolbelt itself had focus (no stale target from an earlier open).
+    app.state::<AppState>().prev_foreground.store(foreign_foreground(), Ordering::SeqCst);
     // Bottom-right of the work area, i.e. just above the tray on a bottom taskbar.
     if let Some(m) = target_monitor(app) {
         place_flyout(&w, &m);
