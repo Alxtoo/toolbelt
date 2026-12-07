@@ -25,6 +25,9 @@
   let status = $state('');
   let error = $state('');
   let now = $state(Date.now());
+  let card = $state<ReturnType<typeof Card>>();
+  let picker = $state<HTMLInputElement>();
+  let menu = $state(false);
   const current = $derived(notes.find((n) => n.id === open));
 
   const load = async () => {
@@ -84,6 +87,28 @@
     await invoke('note_delete', { id: n.id }).catch(fail);
   }
 
+  // Exports (SP-4) work on what is on screen, saved or not.
+  type Kind = 'rich' | 'md' | 'html' | 'pdf';
+  async function exportAs(kind: Kind) {
+    menu = false;
+    const title = open === null ? 'Scratchpad' : (current?.title ?? 'Note');
+    try {
+      const ex = await import('./export');
+      if (kind === 'rich') return (await ex.copyRich(text), flash('Copied as rich text'));
+      if (kind === 'pdf') return ex.print(title, text);
+      const path = await (kind === 'md' ? ex.saveMarkdown : ex.saveHtml)(title, text);
+      if (path) flash(`Saved ${path}`);
+    } catch (err) {
+      fail(err);
+    }
+  }
+
+  function picked(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    card?.insertImages([...(input.files ?? [])]);
+    input.value = '';
+  }
+
   function focusOnMount(el: HTMLInputElement) {
     el.focus();
     el.select();
@@ -123,11 +148,25 @@
   <Splitter bind:size={listW} id="scratch.notes" def={220} min={150} max={420} label="Resize notes list" />
   <section class="editor">
     <header>
+      <h3 class="grow ellipsis">{open === null ? 'Scratchpad' : (current?.title ?? 'Note')}</h3>
+      <button class="action" onclick={() => picker?.click()} title="Insert an image (or paste / drop one)"><Icon name="image" /> Image</button>
+      <input bind:this={picker} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onchange={picked} />
+      <div class="menu-wrap" onfocusout={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && (menu = false)}>
+        <button class="action" onclick={() => (menu = !menu)} aria-expanded={menu} aria-haspopup="menu" disabled={!text.trim()}>
+          <Icon name="download" /> Export
+        </button>
+        {#if menu}
+          <div class="menu" role="menu">
+            <button role="menuitem" onclick={() => exportAs('rich')}><Icon name="copy" /> Copy as rich text</button>
+            <button role="menuitem" onclick={() => exportAs('md')}><Icon name="note" /> Markdown file…</button>
+            <button role="menuitem" onclick={() => exportAs('html')}><Icon name="html" /> HTML file…</button>
+            <button role="menuitem" onclick={() => exportAs('pdf')}><Icon name="files" /> PDF (print)…</button>
+          </div>
+        {/if}
+      </div>
       {#if open === null}
-        <h3 class="grow">Scratchpad</h3>
         <button class="action" onclick={saveAsNote} disabled={!text.trim()}><Icon name="save" /> Save as note</button>
       {:else}
-        <h3 class="grow ellipsis">{current?.title ?? 'Note'}</h3>
         {#if current}<button class="action" onclick={() => copy(current)}><Icon name="copy" /> Copy</button>{/if}
         <button class="action" onclick={() => (open = null)}><Icon name="notebook" /> Back to scratchpad</button>
       {/if}
@@ -135,7 +174,7 @@
     {#if status}<div class="status">{status}</div>{/if}
     {#if error}<div class="error">{error}</div>{/if}
     <div class="body">
-      {#key open}<Card page noteId={open} bind:text />{/key}
+      {#key open}<Card bind:this={card} page noteId={open} bind:text />{/key}
     </div>
   </section>
 </div>
@@ -167,6 +206,11 @@
   h3 { margin: 0; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   .action { display: flex; align-items: center; gap: 5px; background: var(--card); border: 1px solid var(--border); padding: 4px 10px; font-size: 12px; }
   .action:disabled { opacity: 0.4; cursor: default; }
+  .menu-wrap { position: relative; }
+  .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; display: flex; flex-direction: column; min-width: 190px; padding: 4px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.35); }
+  .menu button { display: flex; align-items: center; gap: 8px; padding: 6px 10px; text-align: left; font-size: 12px; border-radius: 5px; }
+  .menu button:hover, .menu button:focus-visible { background: var(--card-hover); }
   .status { padding: 4px 20px 0; color: var(--green); font-size: 12px; }
   .error { padding: 4px 20px 0; color: var(--red); font-size: 12px; }
   .body { flex: 1; min-height: 0; }

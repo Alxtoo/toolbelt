@@ -29,6 +29,9 @@ keyring = { version = "3", features = ["windows-native"] }
 futures-util = { version = "0.3.34", default-features = false }
 zeroize = "1.9.2"
 tauri-plugin-updater = "2"
+sha2 = "0.10"
+base64 = "0.23"
+tauri-plugin-dialog = "2"
 
 [dependencies.windows]
 version = "0.61"

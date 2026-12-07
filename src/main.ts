@@ -21,4 +21,6 @@ const hidden = (h: boolean) => {
 hidden(true);
 win.listen<boolean>('window-visible', (e) => hidden(!e.payload));
 Promise.all([win.isVisible(), win.isMinimized()]).then(([v, m]) => hidden(!v || m));
+// HTML5 drops reach the page (dragDropEnabled off, for scratchpad images): a file dropped elsewhere must not navigate the app away.
+for (const t of ['dragover', 'drop']) window.addEventListener(t, (e) => e.preventDefault());
 export default mount(isFlyout ? Flyout : Main, { target: document.getElementById('app')! });

@@ -171,7 +171,11 @@ pub fn setup(app: &AppHandle) {
 /// Copies text Toolbelt produced (OCR, picked colors) and records it in the history: the listener
 /// skips our own writes, so without this they would never show up there.
 pub fn copy_text(app: &AppHandle, text: String) -> Result<(), String> {
-    let cap = Captured::Text { text, html: None };
+    copy(app, Captured::Text { text, html: None })
+}
+
+/// Same for any capture (the scratchpad's "Copy as rich text": text + HTML).
+pub fn copy(app: &AppHandle, cap: Captured) -> Result<(), String> {
     write(&cap)?;
     let state = app.state::<AppState>();
     let (on, limit) = {
