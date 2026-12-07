@@ -1215,7 +1215,6 @@ mod tests {
         assert_eq!(code_from_message(raw.as_bytes(), NOW), Some(("482913".into(), "Your code •••".into())));
     }
 
-    /// M3-09: only the main window (Settings) may change the account.
     /// Credential Manager is read at startup only for an enabled module outside an isolated test instance,
     /// and an isolated instance can't even open the entry. Never touches the real store.
     #[test]
@@ -1226,6 +1225,7 @@ mod tests {
         assert!(matches!(entry_unless(true), Err(keyring::Error::NoStorageAccess(_))));
     }
 
+    /// M3-09: only the main window (Settings) may change the account.
     #[test]
     fn account_commands_main_window_only() {
         assert!(settings_only("main").is_ok());
