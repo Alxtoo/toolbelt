@@ -17,6 +17,8 @@ export interface Settings {
   glass?: boolean;
   /** The color mode in effect, "system" resolved (output only). */
   light?: boolean;
+  /** config.toml couldn't be used at startup: why, and where it was kept (output only). */
+  config_problem?: string | null;
   /** Config field -> why that hotkey isn't registered (output only). */
   hotkey_errors?: Record<string, string>;
 }

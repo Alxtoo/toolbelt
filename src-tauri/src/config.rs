@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -113,25 +113,76 @@ fn path() -> PathBuf {
     data_dir().join("config.toml")
 }
 
-/// Loads the config, writing defaults if the file is missing. A malformed file falls back to
-/// defaults without overwriting it, so a typo never destroys the user's settings.
+/// Why config.toml couldn't be used at startup (shown in Settings until a save writes a good file).
+static PROBLEM: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn problem() -> Option<String> {
+    PROBLEM.lock().unwrap().clone()
+}
+
+/// Loads the config. Only a missing file gets the defaults written. A file that can't be read, isn't UTF-8 or isn't
+/// valid TOML is never overwritten at startup: it's copied to `config.toml.bad-<unix time>` and the app runs on defaults
+/// in memory, saying so in Settings (M4).
 pub fn load() -> Config {
-    match std::fs::read_to_string(path()) {
-        Ok(s) => toml::from_str(&s).unwrap_or_else(|e| {
-            eprintln!("config.toml invalid, using defaults: {e}");
-            Config::default()
-        }),
-        Err(_) => {
-            let c = Config::default();
-            let _ = save(&c);
-            c
-        }
+    let (c, problem) = load_from(&path(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
+    if let Some(p) = &problem {
+        eprintln!("{p}");
     }
+    *PROBLEM.lock().unwrap() = problem;
+    c
+}
+
+fn load_from(file: &Path, now: u64) -> (Config, Option<String>) {
+    let bytes = match std::fs::read(file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let c = Config::default();
+            let _ = save_to(file, &c);
+            return (c, None);
+        }
+        Err(e) => return (Config::default(), Some(format!("config.toml couldn't be read ({e}); using the default settings for now."))),
+    };
+    let why = match std::str::from_utf8(&bytes) {
+        Err(_) => "it isn't UTF-8 text".to_string(),
+        Ok(s) => match toml::from_str(s) {
+            Ok(c) => return (c, None),
+            Err(e) => e.message().to_string(),
+        },
+    };
+    let mut bad = file.as_os_str().to_owned();
+    bad.push(format!(".bad-{now}"));
+    let kept = match std::fs::copy(file, &bad) {
+        Ok(_) => format!("it was kept as {}", Path::new(&bad).file_name().unwrap_or_default().to_string_lossy()),
+        Err(e) => format!("it couldn't be backed up ({e})"),
+    };
+    (Config::default(), Some(format!("config.toml couldn't be read: {why}; {kept}. Using the default settings; a change here saves a new config.toml.")))
 }
 
 pub fn save(c: &Config) -> Result<(), String> {
+    save_to(&path(), c)?;
+    *PROBLEM.lock().unwrap() = None;
+    Ok(())
+}
+
+/// Writes a synced temp file next to `file`, then renames it over `file` (replacing it atomically), so a failed or
+/// interrupted write never leaves a truncated config. Callers hold the config lock, so one temp name is enough.
+fn save_to(file: &Path, c: &Config) -> Result<(), String> {
+    use std::io::Write;
     let s = toml::to_string_pretty(c).map_err(|e| e.to_string())?;
-    std::fs::write(path(), s).map_err(|e| e.to_string())
+    let mut tmp = file.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(s.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, file) // MoveFileExW(REPLACE_EXISTING) on Windows
+    };
+    write().map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Couldn't save config.toml: {e}")
+    })
 }
 
 #[cfg(test)]
@@ -185,5 +236,44 @@ mod tests {
         // Round trip through the file format.
         let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
         assert_eq!(back.overview, c.overview);
+    }
+
+    /// A scratch folder under target/ (on the build drive, never %TEMP%), emptied first.
+    fn scratch(name: &str) -> PathBuf {
+        let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("config-test").join(name);
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// M4: only a missing file gets defaults written; a bad file is kept and backed up; saves replace the file whole.
+    #[test]
+    fn load_and_save_never_lose_the_file() {
+        let d = scratch("m4");
+        let f = d.join("config.toml");
+        let (c, p) = load_from(&f, 1);
+        assert!(p.is_none());
+        assert_eq!(load_from(&f, 1).0.hotkey, c.hotkey, "defaults written for a missing file");
+
+        let mine = Config { hotkey: "Ctrl+Alt+K".into(), ..Config::default() };
+        save_to(&f, &mine).unwrap();
+        assert_eq!(load_from(&f, 2).0.hotkey, "Ctrl+Alt+K");
+        assert!(!d.join("config.toml.tmp").exists(), "no temp file left");
+
+        for (n, bytes) in [(10u64, b"hotkey = \"Ctrl+\xff\"\n".to_vec()), (11, b"hotkey = [oops".to_vec())] {
+            std::fs::write(&f, &bytes).unwrap();
+            let (c, p) = load_from(&f, n);
+            assert_eq!(c.hotkey, Config::default().hotkey, "defaults in memory");
+            assert!(p.unwrap().contains(&format!("config.toml.bad-{n}")));
+            assert_eq!(std::fs::read(&f).unwrap(), bytes, "the bad file is left as it was");
+            assert_eq!(std::fs::read(d.join(format!("config.toml.bad-{n}"))).unwrap(), bytes, "and backed up");
+        }
+
+        // A save that can't complete (the target is a folder) leaves the old file alone and no temp file.
+        let dir_target = d.join("sub");
+        std::fs::create_dir_all(dir_target.join("x")).unwrap();
+        assert!(save_to(&dir_target, &mine).is_err());
+        assert!(dir_target.join("x").exists() && !d.join("sub.tmp").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

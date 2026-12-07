@@ -5,7 +5,7 @@
   import { jump } from '../../About.svelte';
   import Icon from '../../lib/Icon.svelte';
   import { relTime } from '../../lib/types';
-  import { applySuggestion, convert, nextPlaceholder, suggest, usage, type Conversion } from './convert';
+  import { applySuggestion, convert, convertProblem, nextPlaceholder, suggest, usage, type Conversion } from './convert';
   import { recorder, type Entry } from './history';
 
   let q = $state('');
@@ -22,6 +22,7 @@
   let confirmClear = $state(false);
 
   const result = $derived(convert(q, now));
+  const problem = $derived(result ? null : convertProblem(q, now)); // e.g. a wall time the clocks skip
   const freq = $derived(usage(history));
   const sug = $derived(suggest(q, sel.start, sel.end, freq));
   const open = $derived(focused && !dismissed && sug.items.length > 0);
@@ -219,6 +220,8 @@
       <span class="glyph"><Icon name="convert" /></span>
       <span class="value">= {result.display}</span>
       <button class="copy" title="Copy {result.copy}" onclick={copy}><Icon name="copy" /> {copied ? 'Copied' : 'Copy'}</button>
+    {:else if problem}
+      <span class="problem">{problem}</span>
     {:else}
       <span class="muted">{q.trim() ? "Can't read that yet. Pick a suggestion, or see the Reference." : 'Type a conversion. Enter copies the result.'}</span>
     {/if}
@@ -272,6 +275,7 @@
   .pop li.on { background: var(--card-sel); }
   .pop .label { font-weight: 600; white-space: pre; }
   .pop .muted { font-size: 12px; text-align: right; }
+  .problem { color: var(--amber); }
   .result {
     display: flex;
     align-items: center;

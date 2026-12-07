@@ -1,7 +1,7 @@
 // node --test scripts/ : the unit / time-zone converter (src/modules/convert/convert.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applySuggestion, convert, fmt, looksLikeConversion, nextPlaceholder, suggest, unitTable, usage, zoneAliasTable } from '../src/modules/convert/convert.ts';
+import { applySuggestion, convert, convertProblem, fmt, looksLikeConversion, nextPlaceholder, suggest, unitTable, usage, zoneAliasTable } from '../src/modules/convert/convert.ts';
 import { recorder, sameDraft } from '../src/modules/convert/history.ts';
 
 const d = (q, now) => convert(q, now)?.display ?? null;
@@ -187,6 +187,9 @@ test('history recorder: CV-4 rules shared by the page and the flyout', async () 
   assert.equal(await rec.record('10 km to mi', r('10 km to mi'), true), false);
   // A copy of the auto-recorded expression keeps that row for good: no second row, and the next draft can't replace it.
   assert.equal(await rec.record('10 km to mi', r('10 km to mi'), false), false);
+  // Copying again later is a new run (moves to the top, uses + 1 in Rust).
+  assert.equal(await rec.record('10 km to mi', r('10 km to mi'), false), true);
+  assert.equal(calls.at(-1).replace, null);
   await rec.record('10 km to mil', r('10 km to mi'), true);
   assert.equal(calls.at(-1).replace, null);
   // A copy from the flyout (fresh recorder): one row with the shown and copied text.
@@ -201,4 +204,40 @@ test('history recorder: CV-4 rules shared by the page and the flyout', async () 
   rec.forget();
   await rec.record('5 kg to lbs', r('5 kg to lb'), true);
   assert.equal(calls[n + 1].replace, null);
+});
+
+test('M9: a copy after the auto-record keeps the exact copied result on that row', async () => {
+  const calls = [];
+  const rec = recorder(async (a) => (calls.push(a), { id: 7, created: calls.length === 1 }));
+  const at = (t) => ({ display: `${t} Tokyo`, copy: t });
+  assert.equal(await rec.record('now in tokyo', at('10:00'), true), true);
+  assert.equal(await rec.record('now in tokyo', at('10:01'), true), false, 'ticks are never auto-recorded');
+  assert.equal(await rec.record('now in tokyo', at('10:01'), false), true, 'the copy rewrites the row');
+  assert.deepEqual(calls.at(-1), { expr: 'now in tokyo', result: '10:01 Tokyo', copy: '10:01', replace: 7 });
+  // A loaded entry copied again is a new run, not a rewrite.
+  rec.load({ id: 3, expr: '5 kg to lb', result: '11.02 lb', copy: '11.02 lb' });
+  await rec.record('5 kg to lb', convert('5 kg to lb', 0), false);
+  assert.equal(calls.at(-1).replace, null);
+});
+
+test('M7: skipped and repeated wall times, real day deltas, no prototype zones', () => {
+  const spring = Date.UTC(2026, 2, 29, 12); // Paris skips 02:00-03:00
+  assert.equal(d('02:30 paris to utc', spring), null);
+  assert.match(convertProblem('02:30 paris to utc', spring), /02:30 doesn't exist in Paris/);
+  assert.equal(d('03:30 paris to utc', spring), '01:30 UTC');
+  assert.equal(d('01:30 paris to utc', spring), '00:30 UTC');
+  const fall = Date.UTC(2026, 9, 25, 12); // Paris repeats 02:00-03:00
+  assert.deepEqual(convert('02:30 paris to utc', fall), { display: '00:30 or 01:30 UTC (happens twice in Paris today)', copy: '00:30 or 01:30' });
+  assert.equal(d('02:30 paris to tokyo', fall), '09:30 or 10:30 Tokyo (happens twice in Paris today)');
+  assert.equal(convertProblem('02:30 paris to utc', fall), null);
+  const july = Date.UTC(2026, 6, 1, 12);
+  assert.equal(d('23:00 utc-12 to utc+14', july), '01:00 UTC+14 (+2 days)');
+  assert.equal(d('01:00 utc+14 to utc-12', july), '23:00 UTC-12 (-2 days)');
+  assert.equal(d('23:00 utc-12 to utc+13', july), '00:00 UTC+13 (+2 days)');
+  assert.equal(d('11pm utc to tokyo', july), '08:00 Tokyo (next day)');
+  for (const q of ['now in constructor', 'now in __proto__', '10:00 tostring to paris', 'now in hasownproperty']) {
+    assert.doesNotThrow(() => convert(q, july), q);
+    assert.equal(d(q, july), null, q);
+  }
+  assert.equal(convertProblem('10 km to mi'), null);
 });

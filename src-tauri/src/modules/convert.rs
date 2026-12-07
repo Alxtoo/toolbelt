@@ -58,7 +58,9 @@ fn record(conn: &Connection, expr: &str, result: &str, copy: &str, now: i64, rep
     let found: Option<i64> = tx.query_row("SELECT id FROM convert_history WHERE expr = ?1", [expr], |r| r.get(0)).optional().map_err(e)?;
     let rec = match found {
         Some(id) => {
-            tx.execute("UPDATE convert_history SET result = ?2, copy = ?3, at = ?4, uses = uses + 1 WHERE id = ?1", params![id, result, copy, now])
+            // `replace` naming this very row: the same run, its result corrected (a copy of a ticking `now in tokyo`).
+            let run = (replace != Some(id)) as i64;
+            tx.execute("UPDATE convert_history SET result = ?2, copy = ?3, at = ?4, uses = uses + ?5 WHERE id = ?1", params![id, result, copy, now, run])
                 .map_err(e)?;
             Recorded { id, created: false }
         }
@@ -136,6 +138,11 @@ mod tests {
         // Replacing with the same expression keeps the row (a copy right after the auto-record).
         record(&c, "10 km to mi", "6.21 mi", "6.21 mi", 4, Some(mi.id)).unwrap();
         assert_eq!(exprs(&c), ["10 km to mi", "5 kg to lb"]);
+        // M9: a copy of a since-changed result rewrites that row with what was copied, without counting a second run.
+        let t = record(&c, "now in tokyo", "10:00", "10:00", 5, None).unwrap();
+        record(&c, "now in tokyo", "10:01", "10:01 copied", 6, Some(t.id)).unwrap();
+        let row = list(&c).unwrap().into_iter().find(|r| r.id == t.id).unwrap();
+        assert_eq!((row.result.as_str(), row.copy.as_str(), row.uses), ("10:01", "10:01 copied", 1));
     }
 
     #[test]

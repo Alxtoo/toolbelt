@@ -190,6 +190,7 @@
 {#if s}
   <section class="settings first">
     <h2>Settings <span class="saved" class:on={saved} aria-live="polite">{saved ? 'Saved' : ''}</span></h2>
+    {#if s.config_problem}<p class="err field" role="alert">{s.config_problem}</p>{/if}
     {#each hotkeyFields as [field, label, placeholder] (field)}
       <label>
         <span>{label}</span>

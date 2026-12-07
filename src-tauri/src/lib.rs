@@ -314,13 +314,17 @@ struct Settings {
     /// The color mode in effect (`mode`, with "system" resolved). Output only.
     #[serde(default, skip_deserializing)]
     light: bool,
+    /// config.toml couldn't be used at startup (M4): why, and where the bad file was kept. Output only.
+    #[serde(default, skip_deserializing)]
+    config_problem: Option<String>,
 }
 
 fn settings(app: &AppHandle) -> Settings {
     let st = app.state::<AppState>();
     let (config, hotkey_errors) = (st.config.lock().unwrap().clone(), st.hotkey_errors.lock().unwrap().clone());
     let light = light(&config);
-    Settings { config, start_with_windows: app.autolaunch().is_enabled().unwrap_or(false), hotkey_errors, glass: glass(), light }
+    let config_problem = config::problem();
+    Settings { config, start_with_windows: app.autolaunch().is_enabled().unwrap_or(false), hotkey_errors, glass: glass(), light, config_problem }
 }
 
 #[tauri::command]
