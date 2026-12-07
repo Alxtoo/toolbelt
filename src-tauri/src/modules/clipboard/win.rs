@@ -44,13 +44,13 @@ pub fn start_listener(listen: bool, on_capture: impl Fn(Captured) + Send + Sync 
             Some(HWND_MESSAGE), None, Some(hinst.into()), None,
         ) {
             Ok(h) => h,
-            Err(e) => return eprintln!("clipboard listener window failed: {e}"),
+            Err(e) => return crate::logln!("clipboard listener window failed: {e}"),
         };
         HWND_SELF.store(hwnd.0 as isize, Ordering::SeqCst);
         // Keep the thread (and so the window) alive even if listening fails: writes still need the owner.
         if listen {
             if let Err(e) = AddClipboardFormatListener(hwnd) {
-                eprintln!("AddClipboardFormatListener failed: {e}");
+                crate::logln!("AddClipboardFormatListener failed: {e}");
             }
         }
         let mut msg = MSG::default();

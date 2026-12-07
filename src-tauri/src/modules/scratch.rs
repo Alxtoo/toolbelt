@@ -38,10 +38,10 @@ pub fn setup(app: &AppHandle) {
             Ok(t) => {
                 let gone = images::sweep(&images::dir(), t.iter().map(String::as_str), std::time::SystemTime::now());
                 if !gone.is_empty() {
-                    eprintln!("scratch: removed {} unused image(s)", gone.len());
+                    crate::logln!("scratch: removed {} unused image(s)", gone.len());
                 }
             }
-            Err(e) => eprintln!("scratch: image sweep skipped: {e}"),
+            Err(e) => crate::logln!("scratch: image sweep skipped: {e}"),
         }
     });
 }
@@ -198,7 +198,7 @@ pub fn scratch_image_save(request: tauri::ipc::Request<'_>) -> Result<String, St
 }
 
 /// A file name from a note title: no characters Windows forbids, at most 80 chars.
-fn file_name(title: &str) -> String {
+pub(crate) fn file_name(title: &str) -> String {
     let s: String = title.chars().filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c)).take(80).collect();
     let s = s.trim().trim_end_matches('.').to_string();
     if s.is_empty() { "Scratchpad".into() } else { s }

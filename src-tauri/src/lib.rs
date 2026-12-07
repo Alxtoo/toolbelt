@@ -1,5 +1,8 @@
 mod about;
+mod backup;
 mod config;
+mod data;
+mod log;
 mod modules;
 mod tray;
 mod updates;
@@ -187,7 +190,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             "awake" => {
                 let want = !modules::awake::get(app);
                 if let Err(e) = modules::awake::set(app, want) {
-                    eprintln!("keep awake: {e}");
+                    crate::logln!("keep awake: {e}");
                     let _ = modules::awake::set(app, !want); // resync the check mark
                 }
             }
@@ -466,8 +469,11 @@ fn hide_flyout(app: AppHandle) {
 }
 
 pub fn run() {
+    log::init(config::data_dir().join("logs"));
     let cfg = config::load();
     let conn = Connection::open(config::data_dir().join("toolbelt.db")).expect("open toolbelt.db");
+    // BK-1: before any module migrates its tables.
+    let backed_up = backup::at_startup(&conn, &backup::dir(&config::data_dir()), env!("CARGO_PKG_VERSION"), log::now_secs());
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_flyout(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
@@ -484,6 +490,7 @@ pub fn run() {
                 .build(),
         )
         .manage(Db(Mutex::new(conn)))
+        .manage(backup::Startup(backed_up))
         .manage(tray::TrayStatus::default())
         .manage(modules::awake::Awake::default())
         .manage(about::Changelog::default())
@@ -570,6 +577,10 @@ pub fn run() {
             modules::convert::convert_clear,
             about::changelog,
             about::open_url,
+            data::data_info,
+            data::data_export,
+            data::data_open,
+            data::log_frontend_error,
         ])
         .setup(|app| {
             // Windows created on a monitor with another scale than the one their size was computed for
@@ -588,7 +599,7 @@ pub fn run() {
             let cfg = app.state::<AppState>().config.lock().unwrap().clone();
             let errs = register_hotkeys(app.handle(), &cfg);
             for e in errs.values() {
-                eprintln!("hotkeys: {e}");
+                crate::logln!("hotkeys: {e}");
             }
             *app.state::<AppState>().hotkey_errors.lock().unwrap() = errs;
             modules::clipboard::setup(app.handle()); // module registration

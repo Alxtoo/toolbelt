@@ -90,10 +90,10 @@ fn done(app: &AppHandle, p: Picked) {
     let Picked::Color(r, g, b) = p else { return };
     let h = hex(r, g, b);
     if let Err(e) = clipboard::copy_text(app, h.clone()) {
-        eprintln!("color copy: {e}");
+        crate::logln!("color copy: {e}");
     }
     if let Err(e) = add(&app.state::<Db>().0.lock().unwrap(), &h) {
-        eprintln!("color history: {e}");
+        crate::logln!("color history: {e}");
     }
     let _ = app.emit("colors-changed", ());
 }

@@ -268,7 +268,7 @@ fn emit(app: &AppHandle, fresh: Option<&str>) {
         Ok(np) => {
             let _ = app.emit("media-changed", np);
         }
-        Err(err) => eprintln!("media: {err}"),
+        Err(err) => crate::logln!("media: {err}"),
     }
     let _ = app.emit("media-sessions-changed", snapshot_all(app, fresh));
 }
@@ -323,7 +323,7 @@ pub fn setup(app: &AppHandle) {
     std::thread::spawn(move || {
         let mgr = match SessionManager::RequestAsync().and_then(|op| op.get()) {
             Ok(m) => m,
-            Err(err) => return eprintln!("media: SMTC unavailable: {err}"),
+            Err(err) => return crate::logln!("media: SMTC unavailable: {err}"),
         };
         let a = app.clone();
         // Registered for the app's lifetime; the process exit releases it.
@@ -331,14 +331,14 @@ pub fn setup(app: &AppHandle) {
             emit(&a, None);
             Ok(())
         })) {
-            eprintln!("media: CurrentSessionChanged: {err}");
+            crate::logln!("media: CurrentSessionChanged: {err}");
         }
         let a = app.clone();
         if let Err(err) = mgr.SessionsChanged(&TypedEventHandler::new(move |_, _| {
             resubscribe(&a);
             Ok(())
         })) {
-            eprintln!("media: SessionsChanged: {err}");
+            crate::logln!("media: SessionsChanged: {err}");
         }
         let _ = app.state::<Media>().mgr.set(mgr);
         resubscribe(&app);

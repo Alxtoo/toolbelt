@@ -207,7 +207,7 @@ fn run_effects(rx: mpsc::Receiver<Effect>, gen: &AtomicU64, mut act: impl FnMut(
         if let Effect::Barrier(reply) = e {
             let _ = reply.send(());
         } else if !stale && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| act(e))).is_err() {
-            eprintln!("mail: an effect panicked; worker continues");
+            crate::logln!("mail: an effect panicked; worker continues");
         }
     }
 }
@@ -445,13 +445,13 @@ fn act(app: &AppHandle, cur: &AtomicU64, e: Effect) {
             let live = || cur.load(SeqCst) == gen;
             let copied = copy_private(app, &code, deadline, &live);
             if let Err(e) = &copied {
-                eprintln!("mail: auto-copy failed: {e}");
+                crate::logln!("mail: auto-copy failed: {e}");
             }
             if !live() {
                 return;
             }
             if let Err(e) = toast(app, &sender, copied.is_ok(), expires_ms) {
-                eprintln!("mail: toast failed: {e}");
+                crate::logln!("mail: toast failed: {e}");
             }
         }
         Effect::Copy { gen, code, deadline, reply } => {
@@ -471,7 +471,7 @@ fn act(app: &AppHandle, cur: &AtomicU64, e: Effect) {
             if let Some(d) = clear_retry(&r, attempt) {
                 later(app, Instant::now() + d, Effect::Clear { nonce, attempt: attempt + 1 });
             } else if let Err(e) = r {
-                eprintln!("mail: clearing the clipboard failed, giving up: {e}");
+                crate::logln!("mail: clearing the clipboard failed, giving up: {e}");
             }
         }
         Effect::Barrier(_) => {} // answered by run_effects
@@ -790,7 +790,7 @@ pub fn setup(app: &AppHandle) {
     };
     if email != shown {
         if let Err(e) = set_address(app, email) {
-            eprintln!("mail: couldn't update the address in the config: {e}");
+            crate::logln!("mail: couldn't update the address in the config: {e}");
         }
     }
     let m = app.state::<Mail>();
