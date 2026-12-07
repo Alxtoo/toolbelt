@@ -74,7 +74,7 @@ function build() {
   if (!args.has('--skip-build')) {
     log(`building ${EXE}`);
     const env = { ...process.env, CARGO_TARGET_DIR: TARGET, TOOLBELT_REQUIRE_ISOLATION: '1' };
-    const r = spawnSync('pnpm', ['tauri', 'build', '--debug', '--no-bundle'], { cwd: ROOT, env, stdio: 'inherit', shell: true });
+    const r = spawnSync('pnpm tauri build --debug --no-bundle', { cwd: ROOT, env, stdio: 'inherit', shell: true });
     if (r.status !== 0) throw new Error('build failed');
   }
   // Only a build that refuses to run without TOOLBELT_DATA_DIR is launched (cargo's dep-info records the variable).
@@ -197,7 +197,6 @@ function seedClips(img) {
 
 // ---------- WebDriver ----------
 
-const ELEMENT = 'element-6066-11e4-a52e-4f735466cecb';
 let sid = null;
 
 async function wd(method, p, body) {
@@ -220,7 +219,8 @@ const invoke = async (cmd, a = {}) => {
   return r;
 };
 const cdp = (cmd, params = {}) => wd('POST', S('/ms/cdp/execute'), { cmd, params });
-const find = async (using, value) => (await wd('POST', S('/element'), { using, value }))[ELEMENT];
+// The element reference is the value's only key.
+const find = async (using, value) => Object.values(await wd('POST', S('/element'), { using, value }))[0];
 const click = async (el) => wd('POST', S(`/element/${el}/click`), {});
 
 async function waitFor(what, fn, ms = 10_000) {
@@ -243,7 +243,8 @@ const LAYOUT = `
 const vw = document.documentElement.clientWidth;
 const de = document.documentElement;
 const fail = [], warn = [];
-const desc = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + [...el.classList].filter((c) => !c.startsWith('svelte-')).map((c) => '.' + c).join('') +
+const desc = (el) => el instanceof SVGElement && el.ownerSVGElement ? 'icon in ' + desc(el.closest('svg').parentElement) :
+  el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + [...el.classList].filter((c) => !c.startsWith('svelte-')).map((c) => '.' + c).join('') +
   ' "' + (el.innerText || el.value || '').trim().replace(/\\s+/g, ' ').slice(0, 50) + '"';
 const inside = (r) => r.right <= vw + 1 && r.left >= -1;
 if (de.scrollWidth > de.clientWidth + 1 || document.body.scrollWidth > vw + 1) fail.push('page scrolls horizontally: scrollWidth ' + Math.max(de.scrollWidth, document.body.scrollWidth) + ' > ' + vw);
@@ -315,8 +316,11 @@ const use = (h) => wd('POST', S('/window'), { handle: h });
 const resize = (width, height) => wd('POST', S('/window/rect'), { width, height });
 
 async function navTo(name) {
-  await click(await find('xpath', `//nav/button[normalize-space(.)='${name}']`));
-  await waitFor(`${name} page`, () => exec('return document.querySelector("nav button[aria-current=page]")?.innerText.trim() === arguments[0]', name));
+  // textContent, not innerText: the labels are hidden in the collapsed rail.
+  const found = await exec(`const b = [...document.querySelectorAll('nav button')].find((b) => b.textContent.trim() === arguments[0]);
+    b?.click(); return !!b;`, name);
+  if (!found) throw new Error(`no "${name}" in the sidebar`);
+  await waitFor(`${name} page`, () => exec('return document.querySelector("nav button[aria-current=page]")?.textContent.trim() === arguments[0]', name));
   if (name === 'Scratchpad') await waitFor('the editor', () => exec('return !!document.querySelector(".cm-editor")'));
 }
 
@@ -331,8 +335,8 @@ async function seed(imageName) {
     const id = await ok('note_create', { text: i % 2 ? NOTE(imageName) : `${LONG_WORDS} ${i}\n\n${UNBROKEN}` });
     if (i === 0) await ok('note_rename', { id, title: UNBROKEN.slice(0, 200) });
   }
-  for (const [ms, label] of [[3_600_000, LONG_WORDS], [90_000, UNBROKEN], [86_400_000 * 3, 'short']]) await ok('timer_create', { ms, at: null, label });
-  await ok('timer_create', { ms: null, at: [23, 59], label: `Alarm ${LONG_WORDS}` });
+  for (const [ms, label] of [[3_600_000, LONG_WORDS], [90_000, UNBROKEN], [86_400_000 * 3, 'short']]) await ok('timer_create', { ms, at: null, label: label.slice(0, 200) });
+  await ok('timer_create', { ms: null, at: [23, 59], label: `Alarm ${LONG_WORDS}`.slice(0, 200) });
   for (let i = 0; i < 80; i++) {
     const expr = i === 0 ? `${'9'.repeat(40)} km to mi` : `${i} ${['km to mi', 'kg in lb', 'f in c', 'mb to kib'][i % 4]}`;
     await ok('convert_record', { expr, result: `${(i * 1.2345).toFixed(4)} ${'units'.repeat(i ? 1 : 30)}`, copy: String(i), replace: null });

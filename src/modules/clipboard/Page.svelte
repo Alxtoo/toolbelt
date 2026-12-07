@@ -162,7 +162,7 @@
       {#each sorted as c (c.id)}
         <div class="row" class:sel={c.id === selId} role="option" aria-selected={c.id === selId} tabindex="-1"
           onclick={() => (selId = c.id)} ondblclick={() => copy(c)} onkeydown={() => {}}>
-          <span class="c-title ellipsis"><Icon name={c.kind} /> {title(c) || '(empty)'}{#if c.pinned}&nbsp;<span class="pin"><Icon name="pin" size={11} /></span>{/if}</span>
+          <span class="c-title"><Icon name={c.kind} /> <span class="ellipsis">{title(c) || '(empty)'}</span>{#if c.pinned}<span class="pin"><Icon name="pin" size={11} /></span>{/if}</span>
           <span class="c-type muted">{kindLabel[c.kind]}</span>
           <span class="c-date muted" title={new Date(c.created_at).toLocaleString()}>{relTime(c.created_at, now)}</span>
         </div>
@@ -225,7 +225,7 @@
   .name { margin: 2px 0; padding: 4px 8px; }
 
   .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 10px; gap: 8px; }
-  .thead, .row { display: grid; grid-template-columns: 1fr 70px 100px; align-items: center; gap: 8px; }
+  .thead, .row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 100px; align-items: center; gap: 8px; }
   .thead { padding: 0 10px; font-size: 11px; color: var(--muted); }
   .thead button { text-align: left; padding: 2px 0; color: var(--muted); }
   .tbody { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
@@ -235,14 +235,14 @@
   }
   .row:hover { background: var(--card-hover); }
   .row.sel { background: var(--card-sel); }
-  .c-title { display: flex; align-items: center; gap: 6px; }
+  .c-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .pin { color: var(--amber); display: inline-flex; }
 
   aside { min-width: 0; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   .actions { display: flex; gap: 4px; flex-wrap: wrap; }
   .actions button { display: flex; align-items: center; gap: 4px; background: var(--card); }
   .actions button:hover { background: var(--card-hover); }
-  .actions select { flex: 1; padding: 4px 6px; }
+  .actions select { flex: 1; min-width: 0; padding: 4px 6px; }
   .danger:hover { color: var(--red); }
   .meta { font-size: 11px; }
   .preview { flex: 1; overflow: auto; background: var(--card); border-radius: 8px; padding: 8px; }

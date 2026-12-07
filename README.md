@@ -56,9 +56,24 @@ pnpm test           # converter, color and media unit tests
 cd src-tauri && cargo test
 ```
 
+### End-to-end test
+
+`pnpm e2e` drives the real app (WebView2) over WebDriver: it builds a debug exe into `G:\tb-tmp\target-e2e` (override with `E2E_TARGET_DIR`; `TB_TMP` moves all of `G:\tb-tmp`), downloads `tauri-driver` and the Microsoft Edge WebDriver matching the installed WebView2 into `G:\tb-tmp\e2e-tools` once, and runs the app as an isolated test instance (`TOOLBELT_DATA_DIR`, SPEC NF-3) on fixtures with very long texts, paths, titles and labels. It never touches your data, your Gmail credential, hotkeys, autostart or the network, and runs beside an open Toolbelt. It opens the main window and the flyout, visits every page at 640×400 and 900×560 (flyout at 380 wide) and fails on uncaught JS errors and anything wider than the window; it also tries Convert suggestions and Overview's Edit layout. Screenshots and `report.json` go to `G:\tb-tmp\e2e-out\<run>`. `--skip-build` reuses the last build, `--keep` keeps the test data folder.
+
 ### Release
 
 Updates are signed with a minisign key. The public key is in `src-tauri/tauri.conf.json`; the private key lives outside the repo, by default in `%USERPROFILE%\.tauri\toolbelt-updater.key` (no password). **Back it up somewhere safe: losing it means installed copies can't update any more** (they only accept updates signed with it). Never commit it.
+
+On `main`, with the same version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (bump all three, commit):
+
+```powershell
+pnpm release                                     # checks, cargo test, pnpm test, pnpm check, signed build, latest.json; publishes nothing
+pnpm release --publish --notes notes-0.6.0.md   # same, then after a y/N prompt: tag, push, GitHub release, live check
+```
+
+It refuses on a dirty tree, another branch, mismatched versions or an existing tag `v<version>`. It signs with `%USERPROFILE%\.tauri\toolbelt-updater.key` and honours `CARGO_TARGET_DIR`. `--publish` needs `gh` logged in; it uploads the setup .exe and `latest.json` and then checks the updater URL serves the new version.
+
+By hand, the same steps are:
 
 1. Bump `version` in `src-tauri/tauri.conf.json` (and `package.json` / `Cargo.toml`).
 2. Build and sign (PowerShell):
