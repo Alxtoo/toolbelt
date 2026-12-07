@@ -9,18 +9,25 @@ export interface Settings {
   start_with_windows: boolean;
   check_updates: boolean;
   theme: 'subtle' | 'bold';
+  /** Color mode; "system" follows Windows' app mode. */
+  mode: 'system' | 'light' | 'dark';
   /** Overview cards in order (src/lib/layout.ts). */
   overview: OverviewItem[];
   /** The window has a Windows backdrop to show through (output only). */
   glass?: boolean;
+  /** The color mode in effect, "system" resolved (output only). */
+  light?: boolean;
+  /** config.toml couldn't be used at startup: why, and where it was kept (output only). */
+  config_problem?: string | null;
   /** Config field -> why that hotkey isn't registered (output only). */
   hotkey_errors?: Record<string, string>;
 }
 
-/** Applies the look to this window: `data-theme` picks the token set, `data-glass` the translucent page. */
+/** Applies the look to this window: `data-theme` + `data-mode` pick the token set, `data-glass` the translucent page. */
 export function applyLook(s: Settings) {
   const r = document.documentElement;
   r.dataset.theme = s.theme;
+  r.dataset.mode = s.light ? 'light' : 'dark';
   r.toggleAttribute('data-glass', !!s.glass);
 }
 

@@ -3,7 +3,6 @@
 const COMMANDS: &[&str] = &[
     "get_settings",
     "save_settings",
-    "set_theme",
     "open_main",
     "hide_flyout",
     "clip_list",

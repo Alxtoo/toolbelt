@@ -80,7 +80,7 @@
   .meta { color: var(--muted); font-size: 11px; }
   .big .meta { font-size: 12px; }
   .bar { height: 3px; border-radius: 2px; background: var(--card-sel); margin-top: 4px; }
-  .bar span { display: block; height: 100%; border-radius: 2px; background: var(--green); box-shadow: 0 0 6px rgb(52 211 120 / 0.35); transition: width 1s linear; }
+  .bar span { display: block; height: 100%; border-radius: 2px; background: var(--green); box-shadow: 0 0 6px color-mix(in srgb, var(--green) 35%, transparent); transition: width 1s linear; }
   .msg { font-size: 12px; color: var(--muted); }
   .error .msg { color: var(--red); }
   .tool { padding: 3px; display: flex; color: var(--muted); }

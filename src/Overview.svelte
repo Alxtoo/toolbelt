@@ -5,6 +5,7 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import Icon from './lib/Icon.svelte';
   import { DEFAULT_LAYOUT, PIECES, available, dropIndex, moveBefore, patch, type OverviewItem } from './lib/layout';
+  import { saveSettings } from './lib/settings';
   import { enabled, type Settings } from './lib/types';
   import AwakeToggle from './modules/awake/Toggle.svelte';
   import ClipboardRecent from './modules/clipboard/Recent.svelte';
@@ -42,9 +43,8 @@
     if (!draft) return;
     saving = true;
     try {
-      const s = await invoke<Settings>('get_settings');
       const overview = $state.snapshot(draft) as OverviewItem[];
-      await invoke('save_settings', { settings: { ...s, overview } });
+      await saveSettings({ overview });
       committed = overview;
       draft = null;
       error = '';
@@ -165,13 +165,13 @@
   .slot { position: relative; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: 9px; }
   .slot.full { grid-column: 1 / -1; }
   .content { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
-  .editing .slot { cursor: grab; touch-action: none; outline: 1px dashed rgb(255 255 255 / 0.2); outline-offset: 2px; }
+  .editing .slot { cursor: grab; touch-action: none; outline: 1px dashed rgb(var(--ink) / 0.2); outline-offset: 2px; }
   .editing .content { opacity: 0.75; }
-  .slot.dragging { cursor: grabbing; z-index: 1; outline-color: rgb(255 255 255 / 0.45); }
+  .slot.dragging { cursor: grabbing; z-index: 1; outline-color: rgb(var(--ink) / 0.45); }
   .slot.dragging .content { opacity: 0.5; }
   .edit {
     position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; padding: 2px;
-    background: rgb(12 13 17 / 0.85); border: 1px solid var(--border); border-radius: 8px;
+    background: var(--popup); border: 1px solid var(--border); border-radius: 8px;
   }
   .edit button { display: grid; place-items: center; width: 24px; height: 22px; padding: 0; color: var(--muted); }
   .edit button:hover { color: var(--text); }

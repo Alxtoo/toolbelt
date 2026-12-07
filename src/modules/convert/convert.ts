@@ -217,7 +217,7 @@ export function zone(input: string): Zone | null {
     const label = `UTC${off[1]}${h}${m ? ':' + String(m).padStart(2, '0') : ''}`;
     return { label, offset: (off[1] === '-' ? -1 : 1) * (h * 60 + m) };
   }
-  const alias = zoneAliases[s];
+  const alias = Object.hasOwn(zoneAliases, s) ? zoneAliases[s] : undefined; // own keys only: "constructor" is no zone
   if (alias) return { label: s.length <= 4 ? s.toUpperCase() : s.replace(/\b\w/g, (c) => c.toUpperCase()), tz: alias };
   const city = cities().get(s);
   if (city) return { label: pretty(city), tz: city };
@@ -246,9 +246,13 @@ const TIME = String.raw`(\d{1,2})(?::(\d{2}))?\s*(am|pm)?`;
 const tzRe = new RegExp(`^(?:${TIME}|now|time)(?:\\s+(.+?))?\\s+(?:to|in|into)\\s+(.+)$`, 'i');
 const nowRe = /^(?:now|time)\s+(?:in|at)\s+(.+)$/i;
 
-function convertTime(q: string, now: number): Conversion | null {
+const hhmm = (d: Date) => `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+const dayOf = (d: Date) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 86400000;
+
+/** A conversion, or why the text reads as a time conversion that has no answer (a wall time the clocks skip). */
+function convertTime(q: string, now: number): Conversion | string | null {
   let src: Zone | null, dst: Zone | null;
-  let utc = now;
+  let utcs = [now];
   const n = nowRe.exec(q);
   const m = n ? null : tzRe.exec(q);
   if (n) {
@@ -265,22 +269,39 @@ function convertTime(q: string, now: number): Conversion | null {
       const mi = Number(ms ?? 0);
       if (mi > 59 || (ap ? h < 1 || h > 12 : h > 23)) return null;
       if (ap) h = (h % 12) + (ap.toLowerCase() === 'pm' ? 12 : 0);
-      // That wall time today in the source zone; refine the offset once for DST.
+      // That wall time today in the source zone. Each offset the zone has around that day is tried; an instant counts
+      // only if it reads back as that wall time. None: the clocks skip it (spring forward). Two: it happens twice (fall back).
       const today = wall(src, now);
       const w = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), h, mi);
-      utc = w - offsetAt(src, w - offsetAt(src, w) * 60000) * 60000;
+      const offs = [...new Set([offsetAt(src, w - 86400000), offsetAt(src, w), offsetAt(src, w + 86400000)])];
+      utcs = [...new Set(offs.map((o) => w - o * 60000).filter((u) => wall(src!, u).getTime() === w))].sort((a, b) => a - b);
+      const at = `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;
+      if (!utcs.length) return `${at} doesn't exist in ${src.label} today: the clocks skip it`;
     }
   } else return null;
   if (!src || !dst) return null;
-  const [a, b] = [wall(src, utc), wall(dst, utc)];
-  const hhmm = `${String(b.getUTCHours()).padStart(2, '0')}:${String(b.getUTCMinutes()).padStart(2, '0')}`;
-  const days = Math.round((Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate()) - Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate())) / 86400000);
-  const day = days > 0 ? ' (next day)' : days < 0 ? ' (previous day)' : '';
-  return { display: `${hhmm} ${dst.label}${day}`, copy: hhmm };
+  const times = utcs.map((u) => wall(dst!, u));
+  const copy = [...new Set(times.map(hhmm))].join(' or ');
+  // The real day delta, from the source's date: UTC-12 -> UTC+14 can be two days on.
+  const days = dayOf(times[0]) - dayOf(wall(src, utcs[0]));
+  const day = days === 1 ? ' (next day)' : days === -1 ? ' (previous day)' : days ? ` (${days > 0 ? '+' : ''}${days} days)` : '';
+  const twice = utcs.length > 1 ? ` (happens twice in ${src.label} today)` : '';
+  return { display: `${copy} ${dst.label}${day}${twice}`, copy };
 }
 
 /** Parses "10 km to mi", "72f in c", "14:30 paris to tokyo", "now in tokyo". Null when it isn't a conversion. */
 export function convert(input: string, now = Date.now()): Conversion | null {
+  const r = parse(input, now);
+  return typeof r === 'string' ? null : r;
+}
+
+/** Why `input`, which reads as a conversion, has no result (e.g. a skipped wall time); null otherwise. */
+export function convertProblem(input: string, now = Date.now()): string | null {
+  const r = parse(input, now);
+  return typeof r === 'string' ? r : null;
+}
+
+function parse(input: string, now: number): Conversion | string | null {
   const q = input.trim();
   if (q.length < 4 || q.length > 80) return null;
   return convertUnits(q) ?? convertTime(q, now);
@@ -455,15 +476,12 @@ export function nextPlaceholder(text: string, from: number): { start: number; en
   return m ? { start: m.index, end: m.index + m[0].length } : null;
 }
 
+/** Starts like a conversion (a number, a time, or "now"): only then does the flyout search offer conversion suggestions. */
+export const looksLikeConversion = (text: string) => /^\s*(?:[+-]?\.?\d|now(?:\s|$))/i.test(text);
+
 /** Inserts a suggestion; the caret goes to the next placeholder (selected) if any, else after the insertion. */
 export function applySuggestion(text: string, s: { from: number; to: number }, insert: string): { text: string; start: number; end: number } {
   const t = text.slice(0, s.from) + insert + text.slice(s.to);
   const caret = s.from + insert.length;
   return { text: t, ...(nextPlaceholder(t, s.from) ?? { start: caret, end: caret }) };
-}
-
-/** Still typing the same conversion: one is a prefix of the other. "10 km to m" -> "10 km to mi" yes, "10 kg to lb" no. */
-export function sameDraft(a: string, b: string): boolean {
-  const [x, y] = [lower(a.trim()), lower(b.trim())];
-  return x !== '' && y !== '' && (x.startsWith(y) || y.startsWith(x));
 }

@@ -210,7 +210,7 @@
   .action:disabled { opacity: 0.4; cursor: default; }
   .menu-wrap { position: relative; }
   .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; display: flex; flex-direction: column; min-width: 190px; padding: 4px;
-    background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.35); }
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); }
   .menu button { display: flex; align-items: center; gap: 8px; padding: 6px 10px; text-align: left; font-size: 12px; border-radius: 5px; }
   .menu button:hover, .menu button:focus-visible { background: var(--card-hover); }
   .status { padding: 4px 20px 0; color: var(--green); font-size: 12px; }

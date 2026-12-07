@@ -20,15 +20,15 @@ Local-only, starts fast, ~0% CPU idle. UI language: English.
 | **Main window** (~900×560, resizable, own title bar: UI-4) | Tray double-click, "Open Toolbelt" in tray menu / flyout | Full UI per module. Clipboard: left sidebar (Recent, Pinned, Collections), table (Title, Type, Date/time relative), search, preview pane. Columns are separated by draggable splitters (UI-2); the app sidebar collapses to an icon rail (UI-1). |
 | **Tray menu** (right-click) | — | Open, Settings, Keep awake ✓, Start with Windows ✓, Quit |
 
-Look (v0.4, mockup `design/pretty-mockup.html`): dark glass. Two themes, picked in Settings → Appearance (UI-3), are token sets
-in `src/app.css` on `<html data-theme>`, never forked components: **Subtle** (default; faint green/violet corner tints, light
+Look (v0.4, mockup `design/pretty-mockup.html`; light mode v0.6): glass, dark or light (color mode, UI-3). Two themes, picked in Settings → Appearance (UI-3), are token sets
+in `src/app.css` on `<html data-theme>` × `<html data-mode>` (four sets), never forked components: **Subtle** (default; faint green/violet corner tints, light
 translucent cards) and **Bold** (a CSS mesh gradient, darker cards with a hairline, a glow of the cover's colors under the media
-cover). Windows 11 gives the flyout Acrylic (with rounded window corners) and the main window dark Mica; the page is then
+cover). Windows 11 gives the flyout Acrylic (with rounded window corners) and the main window Mica, both tinted for the color mode; the page is then
 translucent (`data-glass`). On Windows 10 or with "Transparency effects" off it stays opaque. Body text keeps WCAG AA contrast.
 No accent bars or dots, anywhere (v0.4): state reads from the key value's text color (timer digits amber, an error red, a
 conversion's green glyph), small Lucide icons and the beam. Color semantics: green = OK/new, amber = running/pending,
 red = alert/error, grey/muted = idle. Selection is a plain background (`--card-sel`).
-**Border beam** (`.beam` in `app.css`): a soft white light running around an item's border, only for time-related state: a
+**Border beam** (`.beam` in `app.css`): a soft white light (in light mode a soft dark one; colors only from `--beam*` tokens) running around an item's border, only for time-related state: a
 verification code while it is valid (flyout tile, Overview "Latest code", Codes page), a timer in its last 60 s, a fired timer or
 alarm until it is dismissed. It runs only while its window is shown (NF-1) and is a static faint border under
 `prefers-reduced-motion`. Motion: changed timer digits and code characters flip (split-flap, v0.5); the flyout's first clip rows slide in once per open (≤ 200 ms);
@@ -65,7 +65,8 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
 - **C-1** Tray icon; single-click toggles flyout; double-click opens main window (and hides flyout).
 - **C-2** Global hotkey opens flyout with search focused in <150 ms.
 - **C-3** Start with Windows toggle; single instance (second launch shows flyout).
-- **C-4** Settings view; each module can be enabled/disabled in config.
+- **C-4** Settings view; each module can be enabled/disabled in config. (v0.6) No Save button: every setting applies and saves on change (text fields 500 ms after the last keystroke, or on Enter / leaving the field). A value is checked first (history limit 1-100000 in the page; hotkeys by Rust, which registers them); a refused value stays on screen with its error next to the field and isn't saved, and the last good value stays active. Only the Gmail login keeps "Test & Save". `save_settings` takes a patch (only the changed fields), applied to the current config under its lock, and the page sends saves one at a time in order (`lib/settings.ts`), so saves from Settings, the Overview layout and `mail_save` never undo each other; every window follows `settings-changed`.
+- **C-5** (v0.6) config.toml is written to a synced temp file renamed over it, so a failed write never truncates it. Only a missing file gets defaults written; one that can't be read, isn't UTF-8 or isn't valid TOML is kept, copied to `config.toml.bad-<unix time>`, and the app runs on defaults in memory and says so at the top of Settings until a save writes a good file.
 
 ### Clipboard (M1) — replaces ClipClip
 - **CB-1** Event-driven capture (`WM_CLIPBOARDUPDATE`, no polling) of text, HTML (stored as text + html), file lists, images. Last N items (default 500) in SQLite; survives restart. Consecutive duplicates collapsed (bump timestamp).
@@ -175,7 +176,7 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
 ### Updates & utilities (v0.2, 2026-12-06)
 - **UP-1** Auto-update via tauri-plugin-updater from the GitHub release's `latest.json` (installer minisign-signed, manifest unsigned; public key in `tauri.conf.json`, private key never in the repo). `check_updates` (default on): check 15 s after start, then every 24 h; a newer version gives one toast per version per run ("Toolbelt <v> is available"). Settings → Updates: current version, Check now, "Install <v> and restart" (download progress, passive NSIS install, relaunch), readable errors (offline, no release manifest yet, bad signature). Never installs without a Settings click and native confirmation of the displayed version.
 - **CV-2** (v0.3; on the About page since v0.5, the Convert page links to it) The converter Reference: the syntax forms, every unit category with its units and aliases and a clickable example, and the time-zone forms with the alias list, all generated from `convert.ts`'s own tables (a test checks each listed spelling parses). Units containing a keyword parse (`2 sq in to cm2`).
-- **CV-1** Converter (`convert`, frontend-only, no network): `<number> <unit> to|in <unit>` for length, mass, temperature, volume, speed, area, data (KB = 1000 B, KiB = 1024 B; case-insensitive, so `mb` is a megabyte, bits are `mbit`) and duration; time zones `14:30 paris to tokyo`, `9am new york in london`, `now in tokyo` (IANA names and their cities, UTC±N, common abbreviations mapped to DST-aware zones). No currency. "Convert" page; in the flyout, a search that parses shows one green "= result" row on top (Enter/click copies it as a normal copy).
+- **CV-1** Converter (`convert`, frontend-only, no network): `<number> <unit> to|in <unit>` for length, mass, temperature, volume, speed, area, data (KB = 1000 B, KiB = 1024 B; case-insensitive, so `mb` is a megabyte, bits are `mbit`) and duration; time zones `14:30 paris to tokyo`, `9am new york in london`, `now in tokyo` (IANA names and their cities, UTC±N, common abbreviations mapped to DST-aware zones). No currency. "Convert" page; in the flyout, a search that parses shows one green "= result" row on top (Enter/click copies it as a normal copy, and records it in the history like a copy on the page, CV-4). (v0.6) When the search starts like a conversion (a number, a time or `now`), up to four of the page's suggestions (CV-3, same ranking) show as a compact row under the box: Tab inserts the first (or jumps to the next `<placeholder>`), a click any; ↑/↓/Enter stay with the clip list, and other text searches clips as before. A wall time the source zone skips (spring forward, e.g. `02:30 paris` on 29 March 2026) has no result and the page says so; one it repeats (fall back) shows both (`00:30 or 01:30 UTC (happens twice in Paris today)`); the day mark is the real delta (`next day`, `previous day`, `+2 days`); zone names are matched on own keys only.
 - **CV-3** (v0.5) Convert autocomplete: as you type, a list under the input (ARIA combobox + listbox) suggests units and their
   aliases (`k` -> km, kg, km/h, KB, K…) and time-zone / city names, ranked by a built-in "commonly used" weight plus how often the
   unit or zone appears in the history (CV-4). Context-aware: after a number any unit; after `to`/`in` only units of the source's
@@ -187,7 +188,7 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   The example buttons are gone.
 - **CV-4** (v0.5) Convert history: `convert_history` table (expression, result as shown, copied text, time, uses). Recorded when a
   result is copied (Enter, Shift+Enter, Copy) and when a valid result stays unchanged for 2 s; a later record of the same draft
-  (one expression is a prefix of the other, e.g. `10 km to m` -> `10 km to mi`) replaces the row the auto-record created, a copy (from the result or the history list) keeps it. Re-running an
+  (one expression is a prefix of the other, e.g. `10 km to m` -> `10 km to mi`) replaces the row the auto-record created, a copy (from the result or the history list) keeps it, with exactly the result shown and copied (v0.6: `now in tokyo` auto-recorded at 10:00 and copied at 10:01 keeps 10:01, still one use). The rules live in `convert/history.ts`, shared by the page and the flyout. Re-running an
   expression moves it to the top (uses + 1); last 200 kept. The page lists it: click loads, copy, delete, Clear all (click twice).
 - **AB-1** (v0.5) About page (sidebar, above Settings): version and a link to Settings → Updates; the changelog: GitHub's releases
   API (`/repos/Alxtoo/toolbelt/releases?per_page=20`) fetched in Rust with reqwest (the updater's, no new crates), User-Agent
@@ -202,8 +203,13 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
 - **HK-1** Hotkey errors name the hotkey and its purpose and say why: not a valid hotkey, already used by another app, or the same as another Toolbelt hotkey. Saving re-registers only changed hotkeys (rollback on failure); startup failures show next to the field.
 - **UI-1** (v0.3) The main window's sidebar collapses to an icon-only rail (tooltips and labels for screen readers) and expands back; the state survives restarts (localStorage).
 - **UI-3** (v0.4) Settings → Appearance: Subtle | Bold, `theme` in config.toml (default `"subtle"`, unknown values read as it).
-  `set_theme` saves it at once; every save and every Windows transparency change emits `settings-changed` (settings + `glass`),
-  and both windows apply it live.
+  (v0.6) Color mode System | Light | Dark, `mode` in config.toml (default `"system"`, unknown values read as it): System follows
+  Windows' app mode (`AppsUseLightTheme`), live. Look × mode = four token sets; light keeps the same restraint, with state colors
+  darkened for AA on white (green `#0f7542`, amber `#8a5006`, red `#b8292a`, muted `#4d5360`: ≥ 5.1:1 on the light glass page
+  even over a black desktop, ≥ 5.2:1 on cards). Rust gives both windows the mode in effect (`set_theme`: title-bar fallback and
+  the Acrylic tint; Mica light/dark) at startup, after a save and on every Windows Personalize change. Every save and every
+  Windows Personalize change (app mode, transparency) emits `settings-changed` (settings + `glass` + `light`), and both windows
+  apply it live. Saved like any setting (C-4).
 - **UI-4** (v0.5) The main window has no Windows frame (`decorations: false`, `shadow: true`, so it keeps DWM's shadow,
   rounded corners and edge resizing; Mica stays). `lib/TitleBar.svelte`: the app mark, "Toolbelt / <page>", a drag region
   (`data-tauri-drag-region="deep"`; double-click maximizes/restores; Win+arrows and drag-to-edge snapping keep working; the
@@ -252,7 +258,7 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   `mail_copy`; `media_state`, `media_play_pause`, `media_next`, `media_prev`, `media_seek`; `awake_get`,
   `awake_set`, `ocr_start`, `color_start`, `log_frontend_error`. Clipboard delete/pin and live code read/copy remain because
   they are existing flyout actions; notes, credentials, settings writes and updates are denied.
-- Main commands: `get_settings`, `save_settings`, `set_theme`, `open_main`; `clip_list`, `clip_detail`,
+- Main commands: `get_settings`, `save_settings`, `open_main`; `clip_list`, `clip_detail`,
   `clip_image`, `clip_delete`, `clip_pin`, `clip_copy`; `collection_list`, `collection_create`,
   `collection_rename`, `collection_delete`, `collection_add`, `collection_remove`; `timer_list`,
   `timer_add`, `timer_create`, `timer_extend`, `timer_pause`, `timer_resume`, `timer_cancel`,
@@ -301,7 +307,7 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   Scratchpad/note images aren't copied: they're content-addressed and never modified in place, in `images\`.
 - **DT-1** Settings → Data (`src/lib/DataSettings.svelte`): this start's backup status; "Export my data…" to a folder picked in a
   native dialog (Rust side) creates `Toolbelt export <stamp>` (built as `.partial`, renamed when complete, removed on failure)
-  with a consistent snapshot `toolbelt.db` (clipboard rows in it stay encrypted), `config.toml`, `images\`, `notes\` (the
+  with a consistent snapshot `toolbelt.db` (clipboard rows only when included, still encrypted; otherwise deleted and the copy vacuumed), `config.toml`, `images\`, `notes\` (the
   scratchpad and every saved note as `.md`, images linked to `../images`), `colors.json` (saved colors + history),
   `convert-history.json`, a `README.txt` with restore steps, and only when "Include clipboard history" is ticked (default off)
   `clipboard.json` decrypted plus `clipboard-images\`. No secret is read or written: the Gmail app password stays in Credential

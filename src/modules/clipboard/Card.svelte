@@ -8,8 +8,8 @@
   import type { Conversion } from '../convert/convert';
   import { kindLabel, title, type Clip } from './types';
 
-  // conv: the search text read as a conversion (flyout); shown as row 0 above the clips.
-  let { query, conv = null }: { query: string; conv?: Conversion | null } = $props();
+  // conv: the search text read as a conversion (flyout); shown as row 0 above the clips. onconvcopy: it was copied.
+  let { query, conv = null, onconvcopy }: { query: string; conv?: Conversion | null; onconvcopy?: (c: Conversion) => void } = $props();
   let clips = $state<Clip[]>([]);
   let sel = $state(0);
   let now = $state(Date.now());
@@ -53,7 +53,9 @@
 
   async function copyConv() {
     if (!conv) return;
-    await navigator.clipboard.writeText(conv.copy); // a normal copy: it lands in the history like any other
+    const c = conv;
+    await navigator.clipboard.writeText(c.copy); // a normal copy: it lands in the history like any other
+    onconvcopy?.(c);
     copied = true;
     setTimeout(() => (copied = false), 1200);
   }

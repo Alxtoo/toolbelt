@@ -20,7 +20,6 @@
     "core:window:allow-close",
     "allow-get-settings",
     "allow-save-settings",
-    "allow-set-theme",
     "allow-open-main",
     "allow-clip-list",
     "allow-clip-detail",

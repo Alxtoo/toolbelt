@@ -16,8 +16,8 @@ use tauri_plugin_dialog::DialogExt;
 
 const README: &str = "Toolbelt data export
 
-toolbelt.db            the whole database, as it was at export time (clipboard history in it stays encrypted:
-                       readable only by Toolbelt on the same Windows account)
+toolbelt.db            the whole database, as it was at export time; clipboard history only if it was included,
+                       and then encrypted (readable only by Toolbelt on the same Windows account)
 config.toml            settings (no passwords: the Gmail app password stays in Windows Credential Manager)
 images/                scratchpad and note images
 notes/                 the scratchpad and every saved note as Markdown (images link to ../images)
@@ -85,6 +85,12 @@ fn rows<T>(conn: &Connection, sql: &str, f: impl FnMut(&rusqlite::Row) -> rusqli
 fn read_db(conn: &Connection, keys: &Keys, dir: &Path, include_clips: bool) -> Result<Read, String> {
     let e = |e: rusqlite::Error| e.to_string();
     backup::snapshot(conn, &dir.join("toolbelt.db"))?;
+    if !include_clips {
+        // Unticked means no clipboard history in the export at all, not even encrypted; VACUUM drops the freed pages.
+        Connection::open(dir.join("toolbelt.db"))
+            .and_then(|c| c.execute_batch("DELETE FROM collection_items; DELETE FROM clips; VACUUM;"))
+            .map_err(e)?;
+    }
     let mut notes = Vec::new();
     let scratch: Option<String> = rows(conn, "SELECT text FROM scratch WHERE id = 1", |r| r.get(0)).map_err(e)?.pop();
     if let Some(t) = scratch.filter(|t| !t.trim().is_empty()) {
@@ -374,12 +380,13 @@ mod tests {
         assert_eq!((s.notes, s.images, s.clips, s.skipped_images), (4, 1, 0, 1), "the missing image is counted");
         let pad = std::fs::read_to_string(root.join("notes/Scratchpad.md")).unwrap();
         assert_eq!(pad, format!("pad ![a|300](../images/{png}) ![b](../images/{H}.png)"));
-        assert!(contains(&root, "CLIP-SECRET-7731").is_empty(), "clipboard text appears nowhere (the db copy holds it encrypted)");
+        assert!(contains(&root, "CLIP-SECRET-7731").is_empty(), "clipboard text appears nowhere");
         let colors: Value = serde_json::from_str(&std::fs::read_to_string(root.join("colors.json")).unwrap()).unwrap();
         assert_eq!(colors["saved"][0]["name"], "navy");
         assert_eq!(colors["history"][0], "#445566");
         let snap = Connection::open(root.join("toolbelt.db")).unwrap();
         assert_eq!(snap.query_row("SELECT count(*) FROM notes", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        assert_eq!(snap.query_row("SELECT count(*) FROM clips", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "not even encrypted clips");
         assert!(export(&src, &out, false, 1_796_657_445).is_err(), "never writes into an existing export");
 
         // Opted in: decrypted clipboard history with its images.

@@ -250,8 +250,8 @@ mod tests {
         let d = test_dir("logsecret");
         let g = capture(&d);
         init(d.clone());
-        crate::config::parse(&format!("history_limit = \"{S}\"\n"));
-        crate::config::parse(&format!("history_limit = 1\n{S} = = 3\n"));
+        let _ = crate::config::parse(&format!("history_limit = \"{S}\"\n"));
+        let _ = crate::config::parse(&format!("history_limit = 1\n{S} = = 3\n"));
         crate::logln!("mail: login failed: server said \"{S}\" for {S}@gmail.com via https://x.test/{S}");
         crate::data::log_frontend_error(format!("Error {S}"), format!("note text {S}"));
         let _ = std::panic::catch_unwind(|| panic!("clipboard text: {}", S));
