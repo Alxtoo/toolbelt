@@ -1,7 +1,8 @@
 // node --test scripts/ : the unit / time-zone converter (src/modules/convert/convert.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applySuggestion, convert, fmt, nextPlaceholder, sameDraft, suggest, unitTable, usage, zoneAliasTable } from '../src/modules/convert/convert.ts';
+import { applySuggestion, convert, fmt, looksLikeConversion, nextPlaceholder, suggest, unitTable, usage, zoneAliasTable } from '../src/modules/convert/convert.ts';
+import { recorder, sameDraft } from '../src/modules/convert/history.ts';
 
 const d = (q, now) => convert(q, now)?.display ?? null;
 
@@ -165,4 +166,39 @@ test('same draft = same first token', () => {
   assert.ok(!sameDraft('10 km to mi', '10 kg to lb'), 'a different conversion keeps its entry');
   assert.ok(!sameDraft('10 km to mi', '100 km to mi'));
   assert.ok(!sameDraft('', ''));
+});
+
+test('flyout: only text that starts like a conversion gets suggestions', () => {
+  for (const q of ['10', '10 k', ' 2.5 kg to', '-4 c', '.5 mi', '14:30 par', '9am', 'now', 'now in tok', 'NOW '])
+    assert.ok(looksLikeConversion(q), q);
+  for (const q of ['', 'invoice', 'no', 'nowhere', 'know 10', 'km 10', '#10', 'time in tokyo'])
+    assert.ok(!looksLikeConversion(q), q);
+});
+
+test('history recorder: CV-4 rules shared by the page and the flyout', async () => {
+  const calls = [];
+  let id = 0;
+  const rec = recorder(async (a) => (calls.push(a), { id: ++id, created: true })); // every expression here is new to Rust
+  const r = (q) => convert(q, 0);
+  // Auto-records of one draft replace each other; the same expression is never auto-recorded twice in a row.
+  assert.equal(await rec.record('10 km to m', r('10 km to m'), true), true);
+  assert.equal(await rec.record('10 km to mi', r('10 km to mi'), true), true);
+  assert.equal(calls[1].replace, 1);
+  assert.equal(await rec.record('10 km to mi', r('10 km to mi'), true), false);
+  // A copy of the auto-recorded expression keeps that row for good: no second row, and the next draft can't replace it.
+  assert.equal(await rec.record('10 km to mi', r('10 km to mi'), false), false);
+  await rec.record('10 km to mil', r('10 km to mi'), true);
+  assert.equal(calls.at(-1).replace, null);
+  // A copy from the flyout (fresh recorder): one row with the shown and copied text.
+  const fly = recorder(async (a) => (calls.push(a), { id: 99, created: true }));
+  assert.equal(await fly.record('72f in c', r('72f in c'), false), true);
+  assert.deepEqual(calls.at(-1), { expr: '72f in c', result: r('72f in c').display, copy: r('72f in c').copy, replace: null });
+  // Copying again re-runs it (moves to the top in Rust).
+  assert.equal(await fly.record('72f in c', r('72f in c'), false), true);
+  // forget(): the next record never replaces.
+  const n = calls.length;
+  await rec.record('5 kg to lb', r('5 kg to lb'), true);
+  rec.forget();
+  await rec.record('5 kg to lbs', r('5 kg to lb'), true);
+  assert.equal(calls[n + 1].replace, null);
 });

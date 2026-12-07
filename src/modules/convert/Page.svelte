@@ -5,9 +5,8 @@
   import { jump } from '../../About.svelte';
   import Icon from '../../lib/Icon.svelte';
   import { relTime } from '../../lib/types';
-  import { applySuggestion, convert, nextPlaceholder, sameDraft, suggest, usage, type Conversion } from './convert';
-
-  interface Entry { id: number; expr: string; result: string; copy: string; at: number; uses: number }
+  import { applySuggestion, convert, nextPlaceholder, suggest, usage, type Conversion } from './convert';
+  import { recorder, type Entry } from './history';
 
   let q = $state('');
   let sel = $state({ start: 0, end: 0 }); // the input's selection, kept in sync for the suggestions
@@ -55,20 +54,11 @@
     return () => clearInterval(t);
   });
 
-  // History (CV-4). `draft`: the last record of the conversion being edited. While `created` (an auto-record made that
-  // row), a later record of the same draft replaces it ("10 km to m" then "10 km to mi" keeps only the last). A copy
-  // keeps the entry for good. The same expression is never auto-recorded twice in a row ("now in tokyo" ticks).
-  let draft: { id: number; created: boolean; expr: string } | null = null;
+  // History (CV-4): the rules are in history.ts, shared with the flyout.
+  const rec = recorder((a) => invoke('convert_record', a));
   async function record(expr: string, r: Conversion, auto: boolean) {
-    if (draft?.expr === expr && (auto || draft.created)) {
-      if (!auto) draft = { ...draft, created: false }; // already the newest entry: keep it
-      return;
-    }
-    const replace = draft?.created && sameDraft(draft.expr, expr) ? draft.id : null;
     try {
-      const rec = await invoke<{ id: number; created: boolean }>('convert_record', { expr, result: r.display, copy: r.copy, replace });
-      draft = { id: rec.id, created: auto && rec.created, expr };
-      await loadHistory();
+      if (await rec.record(expr, r, auto)) await loadHistory();
     } catch (err) {
       error = `Couldn't save to history: ${err}`;
     }
@@ -76,7 +66,7 @@
   // A valid result left unchanged for 2 s is recorded.
   $effect(() => {
     const [expr, r] = [q.trim(), result];
-    if (!expr) draft = null;
+    if (!expr) rec.forget();
     if (!r) return;
     const t = setTimeout(() => record(expr, r, true), 2000);
     return () => clearTimeout(t);
@@ -143,12 +133,12 @@
   }
 
   function loadEntry(h: Entry) {
-    draft = { id: h.id, created: false, expr: h.expr }; // looking at it isn't a new run
+    rec.load(h);
     setText(h.expr);
   }
   async function copyEntry(h: Entry) {
     // Kept for good before any await, so an auto-record firing meanwhile can't replace the row being copied.
-    if (draft?.id === h.id) draft = { ...draft, created: false };
+    rec.keep(h.id);
     try {
       await navigator.clipboard.writeText(h.copy);
       await invoke('convert_record', { expr: h.expr, result: h.result, copy: h.copy, replace: null }); // re-run: to the top
@@ -158,7 +148,7 @@
     }
   }
   async function remove(h: Entry) {
-    if (draft?.id === h.id) draft = null;
+    rec.forget(h.id);
     await invoke('convert_delete', { id: h.id }).catch((err) => (error = String(err)));
     loadHistory();
   }
@@ -169,7 +159,7 @@
       return;
     }
     confirmClear = false;
-    draft = null;
+    rec.forget();
     await invoke('convert_clear').catch((err) => (error = String(err)));
     loadHistory();
   }
@@ -276,7 +266,7 @@
   .typed { color: transparent; }
   .pop {
     position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 5; margin: 0; padding: 4px; list-style: none;
-    background: var(--popup); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+    background: var(--popup); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow);
   }
   .pop li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 9px; border-radius: 6px; cursor: pointer; }
   .pop li.on { background: var(--card-sel); }

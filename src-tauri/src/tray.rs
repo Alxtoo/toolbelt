@@ -119,6 +119,7 @@ pub fn setup(app: &AppHandle) {
         // Blocks until a value under the key changes; no polling.
         while RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_LAST_SET, None, false).is_ok() {
             set_light(&app, taskbar_light());
+            crate::apply_mode(&app); // the app mode ("Choose your app mode") lives here too: Color mode "System" follows it
             crate::settings_changed(&app); // "Transparency effects" lives here too: the pages turn opaque or glass
         }
     });

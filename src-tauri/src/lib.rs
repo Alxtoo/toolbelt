@@ -10,7 +10,7 @@ use config::Config;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -311,12 +311,16 @@ struct Settings {
     /// The windows have a Windows backdrop (Acrylic/Mica) the page may show through. Output only.
     #[serde(default, skip_deserializing)]
     glass: bool,
+    /// The color mode in effect (`mode`, with "system" resolved). Output only.
+    #[serde(default, skip_deserializing)]
+    light: bool,
 }
 
 fn settings(app: &AppHandle) -> Settings {
     let st = app.state::<AppState>();
     let (config, hotkey_errors) = (st.config.lock().unwrap().clone(), st.hotkey_errors.lock().unwrap().clone());
-    Settings { config, start_with_windows: app.autolaunch().is_enabled().unwrap_or(false), hotkey_errors, glass: glass() }
+    let light = light(&config);
+    Settings { config, start_with_windows: app.autolaunch().is_enabled().unwrap_or(false), hotkey_errors, glass: glass(), light }
 }
 
 #[tauri::command]
@@ -355,13 +359,53 @@ fn glass() -> bool {
     win11() && (r.is_err() || v != 0)
 }
 
-/// Flyout: Acrylic, main: dark Mica, both with Windows 11 rounded corners (neither has a frame). Windows 10 gets neither.
-fn apply_backdrops(app: &AppHandle) {
+/// Windows' app mode (Personalization → Colors → "Choose your app mode"). A missing value means light, as in Windows.
+fn apps_light() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let (mut v, mut n) = (1u32, 4u32);
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, tray::PERSONALIZE, w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD, None, Some(&mut v as *mut u32 as *mut _), Some(&mut n))
+    };
+    r.is_err() || v != 0
+}
+
+/// The color mode in effect: config `mode`, "system" following Windows' app mode.
+fn light(c: &Config) -> bool {
+    match c.mode.as_str() {
+        "light" => true,
+        "dark" => false,
+        _ => apps_light(),
+    }
+}
+
+/// The mode last given to the windows: 0 none yet, 1 dark, 2 light.
+static APPLIED_MODE: AtomicU8 = AtomicU8::new(0);
+
+/// Gives both windows the color mode in effect (title bar fallback, the Acrylic / Mica tint), when it changed. Called at
+/// startup, after a save and on every Windows Personalize change (tray.rs watches the key, live).
+pub fn apply_mode(app: &AppHandle) {
+    let light = light(&app.state::<AppState>().config.lock().unwrap());
+    if APPLIED_MODE.swap(1 + light as u8, Ordering::Relaxed) == 1 + light as u8 {
+        return;
+    }
+    let theme = if light { tauri::Theme::Light } else { tauri::Theme::Dark };
+    for label in ["flyout", "main"] {
+        if let Some(w) = app.get_webview_window(label) {
+            let _ = w.set_theme(Some(theme));
+        }
+    }
+    apply_backdrops(app, light); // after the theme: the Acrylic tint follows the window's dark-mode attribute
+}
+
+/// Flyout: Acrylic, main: Mica (light or dark), both with Windows 11 rounded corners (neither has a frame). Windows 10 gets neither.
+fn apply_backdrops(app: &AppHandle, light: bool) {
     use tauri::window::{Effect, EffectsBuilder};
     if !win11() {
         return;
     }
-    for (label, effect) in [("flyout", Effect::Acrylic), ("main", Effect::MicaDark)] {
+    for (label, effect) in [("flyout", Effect::Acrylic), ("main", if light { Effect::MicaLight } else { Effect::MicaDark })] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.set_effects(EffectsBuilder::new().effect(effect).build());
         }
@@ -376,25 +420,32 @@ fn apply_backdrops(app: &AppHandle) {
     }
 }
 
-#[tauri::command]
-fn set_theme(app: AppHandle, st: State<AppState>, theme: String) -> Result<(), String> {
-    {
-        let mut cur = st.config.lock().unwrap();
-        let new = Config { theme: config::theme(&theme), ..cur.clone() };
-        config::save(&new)?;
-        *cur = new;
-    }
-    settings_changed(&app);
-    Ok(())
-}
+type Patch = serde_json::Map<String, serde_json::Value>;
 
-/// `mail_address` is owned by mail_save/mail_forget and `theme` by set_theme (written under the same config
-/// lock): the settings form may hold stale ones, so they are never taken from the input.
-fn merge_settings(cur: &Config, mut new: Config) -> Config {
+/// A settings save is a patch: only the fields that changed, applied to the current config under its lock, so saves
+/// of different fields (Settings autosave, the Overview layout, mail_save) can't undo each other. `mail_address` is
+/// owned by mail_save/mail_forget and unknown keys are ignored. A value that doesn't fit its field is reported on that
+/// field and nothing is saved.
+fn apply_patch(cur: &Config, patch: &Patch) -> Result<Config, FieldErrors> {
+    let general = |e: serde_json::Error| FieldErrors::from([("_".to_string(), e.to_string())]);
+    let mut v = serde_json::to_value(cur).map_err(general)?;
+    let mut errs = FieldErrors::new();
+    for (k, val) in patch {
+        let Some(slot) = v.get_mut(k).filter(|_| k != "mail_address") else { continue };
+        let old = std::mem::replace(slot, val.clone());
+        if serde_json::from_value::<Config>(v.clone()).is_err() {
+            errs.insert(k.clone(), "Not saved: not a valid value".into());
+            v[k] = old;
+        }
+    }
+    if !errs.is_empty() {
+        return Err(errs);
+    }
+    let mut new: Config = serde_json::from_value(v).map_err(general)?;
     new.history_limit = new.history_limit.max(1);
-    new.mail_address = cur.mail_address.clone();
-    new.theme = cur.theme.clone();
-    new
+    new.theme = config::theme(&new.theme);
+    new.mode = config::mode(&new.mode);
+    Ok(new)
 }
 
 /// What saving does to the hotkeys. Only changed ones are swapped, so an unrelated broken hotkey never blocks a save.
@@ -422,12 +473,12 @@ fn plan_hotkeys<'a>(old: &'a [Hotkey], new: &'a [Hotkey], failed: &FieldErrors) 
 }
 
 #[tauri::command]
-fn save_settings(app: AppHandle, st: State<AppState>, settings: Settings) -> Result<(), FieldErrors> {
+fn save_settings(app: AppHandle, st: State<AppState>, patch: Patch) -> Result<Settings, FieldErrors> {
     let general = |e: String| FieldErrors::from([("_".to_string(), e)]);
     {
         // One read-modify-write under the config lock: a concurrent mail commit can't be undone.
         let mut cur = st.config.lock().unwrap();
-        let new = merge_settings(&cur, settings.config);
+        let new = apply_patch(&cur, &patch)?;
         let (old_hs, new_hs) = (hotkeys(&cur), hotkeys(&new));
         let mut failed = st.hotkey_errors.lock().unwrap();
         let p = plan_hotkeys(&old_hs, &new_hs, &failed);
@@ -449,10 +500,13 @@ fn save_settings(app: AppHandle, st: State<AppState>, settings: Settings) -> Res
         drop(failed);
         *cur = new;
     }
-    set_autostart(&app, settings.start_with_windows).map_err(general)?;
-    let _ = app.state::<AutostartItem>().0.set_checked(settings.start_with_windows);
+    if let Some(on) = patch.get("start_with_windows").and_then(|v| v.as_bool()) {
+        set_autostart(&app, on).map_err(general)?;
+        let _ = app.state::<AutostartItem>().0.set_checked(on);
+    }
+    apply_mode(&app);
     settings_changed(&app);
-    Ok(())
+    Ok(settings(&app))
 }
 
 #[tauri::command]
@@ -498,7 +552,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
-            set_theme,
             open_main,
             hide_flyout,
             // modules: clipboard
@@ -582,7 +635,7 @@ pub fn run() {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.center();
             }
-            apply_backdrops(app.handle());
+            apply_mode(app.handle());
             build_tray(app)?;
             tray::setup(app.handle());
             let cfg = app.state::<AppState>().config.lock().unwrap().clone();
@@ -694,15 +747,28 @@ mod tests {
         assert!(p.off.is_empty() && p.on.is_empty() && p.blocking.is_empty());
     }
 
-    /// R2-01: a settings form loaded before a Gmail save can't put the old address back (or clear it).
+    fn patch(v: serde_json::Value) -> Patch {
+        v.as_object().unwrap().clone()
+    }
+
+    /// A save only changes the fields it names (no lost updates between autosaves, the Overview and mail_save);
+    /// R2-01: it can never set the Gmail address.
     #[test]
-    fn stale_settings_keep_mail_address() {
-        let cur = Config { mail_address: "new@gmail.com".into(), ..Config::default() };
-        let stale = Config { mail_address: "old@gmail.com".into(), history_limit: 0, hotkey: "Ctrl+Alt+K".into(), ..Config::default() };
-        let m = merge_settings(&cur, stale);
-        assert_eq!((m.mail_address.as_str(), m.history_limit, m.hotkey.as_str()), ("new@gmail.com", 1, "Ctrl+Alt+K"));
-        assert_eq!(merge_settings(&cur, Config::default()).mail_address, "new@gmail.com", "an empty form field doesn't forget it either");
-        let cur = Config { theme: "bold".into(), ..Config::default() };
-        assert_eq!(merge_settings(&cur, Config::default()).theme, "bold", "a form loaded before set_theme keeps the new look");
+    fn patch_changes_only_its_fields() {
+        let cur = Config { mail_address: "new@gmail.com".into(), theme: "bold".into(), ..Config::default() };
+        let m = apply_patch(&cur, &patch(serde_json::json!({ "hotkey": "Ctrl+Alt+K", "mail_address": "old@gmail.com", "nope": 1 }))).unwrap();
+        assert_eq!((m.hotkey.as_str(), m.mail_address.as_str(), m.theme.as_str()), ("Ctrl+Alt+K", "new@gmail.com", "bold"));
+        assert_eq!(m.history_limit, cur.history_limit);
+        // Sanitized like a hand-edited config.toml.
+        let m = apply_patch(&cur, &patch(serde_json::json!({ "history_limit": 0, "theme": "neon", "mode": "light" }))).unwrap();
+        assert_eq!((m.history_limit, m.theme.as_str(), m.mode.as_str()), (1, "subtle", "light"));
+        assert_eq!(apply_patch(&cur, &patch(serde_json::json!({ "mode": "sepia" }))).unwrap().mode, "system");
+        // A value of the wrong type: refused on its field, nothing else applied.
+        let e = apply_patch(&cur, &patch(serde_json::json!({ "history_limit": "lots", "check_updates": false }))).unwrap_err();
+        assert_eq!(e.keys().collect::<Vec<_>>(), vec!["history_limit"]);
+        assert!(apply_patch(&cur, &patch(serde_json::json!({ "history_limit": -5 }))).is_err());
+        // The Overview layout goes through the same lenient reader.
+        let m = apply_patch(&cur, &patch(serde_json::json!({ "overview": [{ "id": "clipboard", "width": "half", "shown": false }] }))).unwrap();
+        assert_eq!((m.overview[0].id.as_str(), m.overview[0].width.as_str(), m.overview.len()), ("clipboard", "half", 6));
     }
 }

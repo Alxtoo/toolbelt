@@ -18,6 +18,8 @@ pub struct Config {
     pub check_updates: bool,
     /// Look: "subtle" or "bold" (see `theme`). Applies live to both windows.
     pub theme: String,
+    /// Color mode: "system" (follows Windows' app mode, live), "light" or "dark" (see `mode`). Combines with `theme`.
+    pub mode: String,
     /// The Overview's cards, in order (see `overview`). A disabled module's card never shows, whatever this says.
     #[serde(deserialize_with = "overview")]
     pub overview: Vec<OverviewItem>,
@@ -77,6 +79,7 @@ impl Default for Config {
             mail_address: String::new(),
             check_updates: true,
             theme: "subtle".into(),
+            mode: "system".into(),
             overview: default_overview(),
         }
     }
@@ -85,6 +88,11 @@ impl Default for Config {
 /// A known look, else the default one (a hand-edited config.toml can hold anything).
 pub fn theme(t: &str) -> String {
     if t == "bold" { "bold".into() } else { "subtle".into() }
+}
+
+/// A known color mode, else "system".
+pub fn mode(m: &str) -> String {
+    if m == "light" || m == "dark" { m.into() } else { "system".into() }
 }
 
 impl Config {
@@ -137,6 +145,8 @@ mod tests {
         assert_eq!(toml::from_str::<Config>("theme = \"bold\"").unwrap().theme, "bold");
         assert_eq!(theme("neon"), "subtle");
         assert_eq!(theme("bold"), "bold");
+        assert_eq!(c.mode, "system", "an older config.toml follows Windows");
+        assert_eq!((mode("light").as_str(), mode("dark").as_str(), mode("sepia").as_str()), ("light", "dark", "system"));
     }
 
     #[test]

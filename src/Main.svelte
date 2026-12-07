@@ -55,7 +55,7 @@
   </nav>
   <main>
     {#if view === 'settings'}
-      <Settings onsaved={(s) => (settings = s)} />
+      <Settings />
     {:else if view === 'about'}
       <About {settings} go={(v) => (view = v)} />
     {:else if view === 'overview'}

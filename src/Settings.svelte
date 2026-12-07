@@ -5,12 +5,18 @@
   import { pieceOf } from './lib/layout';
   import type { Settings } from './lib/types';
   import { listen } from '@tauri-apps/api/event';
+  import { invalid, merge } from './lib/autosave';
+  import { saveSettings } from './lib/settings';
   import { modules } from './modules';
   import { status as mailStatus, stateLabel, type MailStatus } from './modules/mail/types';
 
-  let { onsaved }: { onsaved: (s: Settings) => void } = $props();
+  // Every setting saves as soon as it changes (text fields 500 ms after the last keystroke, or on Enter / leaving the
+  // field), as a patch of that one field. A value that fails the local check or that Rust refuses (a hotkey that can't
+  // be registered) stays on screen with its error and isn't saved; the last good value stays active.
   let s = $state<Settings | null>(null);
-  let status = $state<{ ok: boolean; msg: string } | null>(null);
+  let general = $state(''); // an error of no particular field
+  let saved = $state(false); // "Saved", briefly
+  let savedTimer: number | undefined;
 
   // Gmail (M3): the app password goes straight to mail_save; it's never loaded back.
   let mail = $state<MailStatus | null>(null);
@@ -19,8 +25,57 @@
   let mailMsg = $state<{ ok: boolean; msg: string } | null>(null);
   let busy = $state(false);
 
-  // Hotkey errors per config field: from startup / the last save, or from a refused save.
+  // Errors per config field: a hotkey Rust couldn't register (at startup or later), a refused save, a bad number.
   let fieldErr = $state<Record<string, string>>({});
+  type Field = keyof Settings;
+  const pending: Partial<Record<Field, number>> = {}; // debounce timers
+  const saving = new Set<string>();
+  const unsettled = (f: string) => f in pending || saving.has(f);
+
+  /** `s[field]` changed: save it after `delay` ms. */
+  function edit(field: Field, delay = 0) {
+    delete fieldErr[field];
+    general = '';
+    clearTimeout(pending[field]);
+    pending[field] = window.setTimeout(() => commit(field), delay);
+  }
+  /** Save now if a save is waiting (Enter, leaving the field). */
+  const flush = (field: Field) => field in pending && (clearTimeout(pending[field]), commit(field));
+
+  /** Takes saved settings into the form (see `merge`). */
+  function sync(r: Settings) {
+    if (!s) return;
+    const m = merge(s as unknown as Record<string, unknown>, fieldErr, r as unknown as Record<string, unknown>, unsettled);
+    s = m.form as unknown as Settings;
+    fieldErr = m.errs;
+  }
+
+  async function commit(field: Field) {
+    delete pending[field];
+    if (!s) return;
+    const value = $state.snapshot(s[field]);
+    const bad = invalid(field, value);
+    if (bad) return void (fieldErr[field] = bad);
+    saving.add(field);
+    try {
+      const r = await saveSettings({ [field]: value });
+      saving.delete(field);
+      sync(r);
+      saved = true;
+      clearTimeout(savedTimer);
+      savedTimer = window.setTimeout(() => (saved = false), 1500);
+    } catch (err) {
+      saving.delete(field);
+      // Field errors come as { field: message }; "_" is a general one.
+      const e = typeof err === 'object' && err ? (err as Record<string, string>) : { _: String(err) };
+      const { _: g, ...fields } = e;
+      fieldErr = { ...fieldErr, ...fields };
+      general = g ?? (field in fields ? '' : `Not saved: ${Object.values(fields).join(' ')}`);
+      // Refused because of another field (turning on OCR whose hotkey is taken): show the saved value again.
+      if (!(field in fields)) s[field] = $state.snapshot(base![field]) as never;
+    }
+  }
+  let base: Settings | null = null; // the settings as last saved
   const hotkeyFields = [
     ['hotkey', 'Global hotkey', 'Ctrl+Shift+Space'],
     ['ocr_hotkey', 'Copy text from screen (OCR) hotkey', 'Ctrl+Alt+Shift+T'],
@@ -45,21 +100,16 @@
   }
   const mb = (n: number) => (n / 1e6).toFixed(1);
 
-  // Appearance: saved and applied to both windows at once (the settings-changed event), separately from the form.
+  // Appearance: look x color mode, applied to both windows at once (the settings-changed event).
   const looks = [
-    ['subtle', 'Subtle', 'Dark glass, faint corner tints'],
-    ['bold', 'Bold', 'Mesh gradient, darker cards'],
+    ['subtle', 'Subtle', 'Glass, faint corner tints'],
+    ['bold', 'Bold', 'Mesh gradient, cards with a hairline'],
   ] as const;
-  let lookErr = $state('');
-  async function setTheme(theme: Settings['theme']) {
-    s!.theme = theme;
-    lookErr = '';
-    try {
-      await invoke('set_theme', { theme });
-    } catch (err) {
-      lookErr = String(err);
-    }
-  }
+  const colorModes = [
+    ['system', 'System'],
+    ['light', 'Light'],
+    ['dark', 'Dark'],
+  ] as const;
 
   // Settings → Modules: one line on what each module does (by id, so a new module only needs its modules.ts line).
   const blurbs: Record<string, string> = {
@@ -74,10 +124,13 @@
     awake: 'Keep the PC and display awake',
   };
   const shownOn = (piece: string) => s?.overview.find((o) => o.id === piece)?.shown ?? false;
-  const showOn = (piece: string, shown: boolean) => (s!.overview = s!.overview.map((o) => (o.id === piece ? { ...o, shown } : o)));
+  function showOn(piece: string, shown: boolean) {
+    s!.overview = s!.overview.map((o) => (o.id === piece ? { ...o, shown } : o));
+    edit('overview');
+  }
 
   const loadSettings = async () => {
-    s = await invoke<Settings>('get_settings');
+    s = base = await invoke<Settings>('get_settings');
     fieldErr = s.hotkey_errors ?? {};
   };
 
@@ -92,6 +145,7 @@
     invoke<UpdateStatus>('update_status').then((r) => (upd = r));
     const uns = [
       listen('mail-changed', loadMail),
+      listen<Settings>('settings-changed', (e) => ((base = e.payload), sync(e.payload))), // e.g. the Overview layout, the tray's autostart
       listen<UpdateStatus>('update-status', (e) => (upd = e.payload)),
       listen<{ downloaded: number; total: number | null }>('update-progress', (e) => (progress = e.payload)),
     ];
@@ -126,59 +180,62 @@
     }
   }
 
-  async function save(e: SubmitEvent) {
-    e.preventDefault();
-    if (!s) return;
-    try {
-      await invoke('save_settings', { settings: s });
-      const saved = $state.snapshot(s);
-      await loadSettings(); // fresh hotkey errors (an unchanged one may still be taken)
-      status = { ok: true, msg: 'Saved. Module changes apply after restart.' };
-      onsaved(saved);
-    } catch (err) {
-      // Field errors come as { field: message }; "_" is a general one.
-      const e = typeof err === 'object' && err ? (err as Record<string, string>) : { _: String(err) };
-      const { _: general, ...fields } = e;
-      fieldErr = { ...fieldErr, ...fields };
-      status = { ok: false, msg: general ?? 'Not saved: fix the hotkey above.' };
-    }
-  }
+  const enter = (field: Field) => (e: KeyboardEvent) => e.key === 'Enter' && flush(field);
 </script>
 
+{#snippet err(field: Field)}
+  {#if fieldErr[field]}<span class="err field" id="err-{field}">{fieldErr[field]}</span>{/if}
+{/snippet}
+
 {#if s}
-  <form class="settings" onsubmit={save}>
-    <h2>Settings</h2>
+  <section class="settings first">
+    <h2>Settings <span class="saved" class:on={saved} aria-live="polite">{saved ? 'Saved' : ''}</span></h2>
     {#each hotkeyFields as [field, label, placeholder] (field)}
       <label>
         <span>{label}</span>
-        <input bind:value={s[field]} {placeholder} spellcheck="false" class:bad={fieldErr[field]} aria-invalid={!!fieldErr[field]} oninput={() => delete fieldErr[field]} />
-        {#if fieldErr[field]}<span class="err field">{fieldErr[field]}</span>{/if}
+        <input bind:value={s[field]} {placeholder} spellcheck="false" class:bad={fieldErr[field]} aria-invalid={!!fieldErr[field]}
+          aria-describedby={fieldErr[field] ? `err-${field}` : undefined} oninput={() => edit(field, 500)} onblur={() => flush(field)} onkeydown={enter(field)} />
+        {@render err(field)}
       </label>
     {/each}
     <label>
       <span>Clipboard history limit</span>
-      <input type="number" min="1" max="100000" bind:value={s.history_limit} />
+      <input type="number" min="1" max="100000" bind:value={s.history_limit} class:bad={fieldErr.history_limit} aria-invalid={!!fieldErr.history_limit}
+        aria-describedby={fieldErr.history_limit ? 'err-history_limit' : undefined}
+        oninput={() => edit('history_limit', 500)} onblur={() => flush('history_limit')} onkeydown={enter('history_limit')} />
+      {@render err('history_limit')}
     </label>
     <label class="check">
-      <input type="checkbox" bind:checked={s.start_with_windows} />
+      <input type="checkbox" bind:checked={s.start_with_windows} onchange={() => edit('start_with_windows')} />
       <span>Start with Windows</span>
     </label>
     <label class="check">
-      <input type="checkbox" bind:checked={s.check_updates} />
+      <input type="checkbox" bind:checked={s.check_updates} onchange={() => edit('check_updates')} />
       <span>Check for updates daily (github.com)</span>
     </label>
     <h3>Appearance</h3>
-    <div class="looks" role="radiogroup" aria-label="Appearance">
+    <div class="looks" role="radiogroup" aria-label="Look">
       {#each looks as [id, label, hint] (id)}
         <label class="look" class:on={s.theme === id}>
-          <input type="radio" name="theme" value={id} checked={s.theme === id} onchange={() => setTheme(id)} />
+          <input type="radio" name="theme" value={id} checked={s.theme === id} onchange={() => ((s!.theme = id), edit('theme'))} />
           <span class="swatch {id}"></span>
           <span><b>{label}</b><span class="hint">{hint}</span></span>
         </label>
       {/each}
     </div>
-    {#if lookErr}<span class="err field">{lookErr}</span>{/if}
+    <div class="modes" role="radiogroup" aria-label="Color mode">
+      {#each colorModes as [id, label] (id)}
+        <label class:on={s.mode === id}>
+          <input type="radio" name="mode" value={id} checked={s.mode === id} onchange={() => ((s!.mode = id), edit('mode'))} />
+          {label}
+        </label>
+      {/each}
+    </div>
+    <span class="hint">System follows Windows' app mode (Personalization → Colors).</span>
+    {@render err('theme')}
+    {@render err('mode')}
     <h3>Modules</h3>
+    <p class="hint">Turning a module on or off applies after a restart.</p>
     <div class="mods">
       {#each modules as m (m.id)}
         {@const on = s.modules[m.id] ?? true}
@@ -188,7 +245,7 @@
             <span class="mod-icon"><Icon name={m.icon} size={16} /></span>
             <b>{m.name}</b>
             <input type="checkbox" role="switch" class="switch" checked={on} aria-label="Enable {m.name}"
-              onchange={(e) => (s!.modules[m.id] = e.currentTarget.checked)} />
+              onchange={(e) => ((s!.modules[m.id] = e.currentTarget.checked), edit('modules'))} />
           </div>
           <span class="mod-desc">{blurbs[m.id] ?? ''}</span>
           {#if piece}
@@ -201,11 +258,10 @@
         </div>
       {/each}
     </div>
-    <div class="row">
-      <button type="submit" class="primary">Save</button>
-      {#if status}<span class:ok={status.ok} class:err={!status.ok}>{status.msg}</span>{/if}
-    </div>
-  </form>
+    {@render err('modules')}
+    {@render err('overview')}
+    {#if general}<span class="err field" role="alert">{general}</span>{/if}
+  </section>
   {#if upd}
     <section class="settings" id="updates">
       <h3>Updates</h3>
@@ -257,8 +313,10 @@
 
 <style>
   .settings { max-width: 420px; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
-  form.settings:first-of-type { max-width: 700px; }
-  form.settings:first-of-type > :not(.mods, h2, h3, .row) { max-width: 372px; }
+  .settings.first { max-width: 700px; }
+  .settings.first > :not(.mods, h2, h3, .row) { max-width: 372px; }
+  .saved { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--muted); opacity: 0; transition: opacity 200ms; }
+  .saved.on { opacity: 1; }
   .mods { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; }
   .mod {
     display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; min-width: 0;
@@ -307,13 +365,21 @@
   .look:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
   .look > span:last-child { display: flex; flex-direction: column; color: var(--text); font-size: 13px; }
   .look .hint { font-size: 11px; }
+  /* The swatches show each look in the current color mode (--popup: an opaque page color). */
   .swatch { width: 30px; height: 30px; flex: none; border-radius: 6px; border: 1px solid var(--border); }
   .swatch.subtle {
-    background: radial-gradient(80% 80% at 0% 0%, rgb(52 211 120 / 0.25), transparent 70%), radial-gradient(80% 80% at 100% 100%, rgb(124 92 255 / 0.25), transparent 70%), #17181d;
+    background: radial-gradient(80% 80% at 0% 0%, rgb(52 211 120 / 0.25), transparent 70%), radial-gradient(80% 80% at 100% 100%, rgb(124 92 255 / 0.25), transparent 70%), var(--popup);
   }
   .swatch.bold {
-    background: radial-gradient(90% 70% at 10% 0%, rgb(52 211 120 / 0.6), transparent 65%), radial-gradient(80% 70% at 100% 30%, rgb(124 92 255 / 0.6), transparent 65%), radial-gradient(90% 80% at 30% 100%, rgb(0 170 200 / 0.5), transparent 70%), #101116;
+    background: radial-gradient(90% 70% at 10% 0%, rgb(52 211 120 / 0.6), transparent 65%), radial-gradient(80% 70% at 100% 30%, rgb(124 92 255 / 0.6), transparent 65%), radial-gradient(90% 80% at 30% 100%, rgb(0 170 200 / 0.5), transparent 70%), var(--popup);
   }
+  /* Color mode: a segmented control. */
+  .modes { display: flex; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: 8px; }
+  .modes label { flex: 1; flex-direction: row; justify-content: center; padding: 4px 0; border-radius: 6px; color: var(--muted); cursor: pointer; }
+  .modes label:hover { color: var(--text); }
+  .modes label.on { background: var(--card-sel); color: var(--text); }
+  .modes input { position: absolute; opacity: 0; pointer-events: none; }
+  .modes label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
   .ok { color: var(--green); }
   .err { color: var(--red); }
 </style>

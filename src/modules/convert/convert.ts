@@ -455,15 +455,12 @@ export function nextPlaceholder(text: string, from: number): { start: number; en
   return m ? { start: m.index, end: m.index + m[0].length } : null;
 }
 
+/** Starts like a conversion (a number, a time, or "now"): only then does the flyout search offer conversion suggestions. */
+export const looksLikeConversion = (text: string) => /^\s*(?:[+-]?\.?\d|now(?:\s|$))/i.test(text);
+
 /** Inserts a suggestion; the caret goes to the next placeholder (selected) if any, else after the insertion. */
 export function applySuggestion(text: string, s: { from: number; to: number }, insert: string): { text: string; start: number; end: number } {
   const t = text.slice(0, s.from) + insert + text.slice(s.to);
   const caret = s.from + insert.length;
   return { text: t, ...(nextPlaceholder(t, s.from) ?? { start: caret, end: caret }) };
-}
-
-/** Still typing the same conversion: one is a prefix of the other. "10 km to m" -> "10 km to mi" yes, "10 kg to lb" no. */
-export function sameDraft(a: string, b: string): boolean {
-  const [x, y] = [lower(a.trim()), lower(b.trim())];
-  return x !== '' && y !== '' && (x.startsWith(y) || y.startsWith(x));
 }

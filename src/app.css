@@ -1,5 +1,6 @@
-/* Look: two themes ("subtle", "bold") as token sets on <html data-theme>; [data-glass] when the window has a
-   Windows backdrop (Acrylic flyout, Mica main window) to show through. Without it the page stays opaque. */
+/* Look: two themes ("subtle", "bold") on <html data-theme> x two color modes ("dark", "light") on <html data-mode>,
+   as token sets (dark first, light overrides below); [data-glass] when the window has a Windows backdrop (Acrylic
+   flyout, Mica main window) to show through. Without it the page stays opaque. Components use tokens only. */
 :root {
   --bg: #121317; /* main window page */
   --panel: #17181d; /* flyout panel */
@@ -23,6 +24,15 @@
   --tint: radial-gradient(60% 45% at 0% 0%, rgb(52 211 120 / 0.1), transparent 70%),
     radial-gradient(60% 50% at 100% 100%, rgb(124 92 255 / 0.1), transparent 70%);
   --cover-glow: 0;
+  --ink: 255 255 255; /* the foreground's channels, for faint lines and tracks: rgb(var(--ink) / 0.1) */
+  --shadow: 0 8px 24px rgb(0 0 0 / 0.35); /* under popups */
+  --thumb: #33363f; /* scrollbar */
+  --beam-soft: rgb(255 255 255 / 0.05); /* border beam: its tail, */
+  --beam: rgb(255 255 255 / 0.35); /* its head, */
+  --beam-still: rgb(255 255 255 / 0.14); /* the static border under reduced motion */
+  --island: #0b0c0f; /* the flyout island pill */
+  --island-hover: #16181d;
+  --tip: #000c; /* media seek tooltip */
   color-scheme: dark;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   font-size: 13px;
@@ -51,6 +61,63 @@
   --rail: rgb(0 0 0 / 0.14); /* keeps the sidebar's muted labels AA over the green corner */
   --cover-glow: 0.85;
 }
+
+/* Light mode: the same restraint, hover and selection darken a little instead of lightening. State colors are darker
+   so they keep AA on white cards (green 5.8, amber 6.5, red 6.2 on #fff; muted 7.7). */
+:root[data-mode='light'] {
+  --bg: #f3f4f6;
+  --panel: #f6f7f9;
+  --rail: #eceef1;
+  --popup: #ffffff;
+  --card: #ffffff;
+  --card-hover: #eceef2;
+  --card-sel: #e3e6eb;
+  --border: #d6d9df;
+  --edge: transparent;
+  --text: #1a1c21;
+  --muted: #4d5360;
+  --green: #0f7542;
+  --amber: #8a5006;
+  --red: #b8292a;
+  --grey: #8b919c;
+  --focus: #2563eb;
+  --tint: radial-gradient(60% 45% at 0% 0%, rgb(52 211 120 / 0.12), transparent 70%),
+    radial-gradient(60% 50% at 100% 100%, rgb(124 92 255 / 0.1), transparent 70%);
+  --cover-glow: 0;
+  --ink: 20 22 28;
+  --shadow: 0 8px 24px rgb(15 20 30 / 0.14);
+  --thumb: #c3c7ce;
+  --beam-soft: rgb(20 22 28 / 0.03); /* a soft dark light: white doesn't show on white */
+  --beam: rgb(20 22 28 / 0.26);
+  --beam-still: rgb(20 22 28 / 0.1);
+  --island: #e6e8ec;
+  --island-hover: #dcdfe4;
+  --tip: rgb(255 255 255 / 0.96);
+  color-scheme: light;
+}
+/* Light glass (Mica light / light Acrylic): opaque enough that muted text stays AA (5.1) even over a black desktop. */
+:root[data-mode='light'][data-glass] {
+  --bg: rgb(243 244 246 / 0.86);
+  --panel: rgb(246 247 249 / 0.86);
+  --rail: rgb(255 255 255 / 0.3);
+  --card: rgb(255 255 255 / 0.6);
+  --card-hover: rgb(236 238 242 / 0.8);
+  --card-sel: rgb(224 227 233 / 0.85);
+  --border: rgb(0 0 0 / 0.1);
+  --muted: #4d5360;
+}
+/* Light Bold: the mesh in pastel, white glass cards with a hairline, the brightest card selected, a softer cover glow. */
+:root[data-mode='light'][data-theme='bold'] {
+  --tint: radial-gradient(70% 55% at 10% 0%, rgb(52 211 120 / 0.22), transparent 65%),
+    radial-gradient(60% 50% at 100% 30%, rgb(124 92 255 / 0.18), transparent 65%),
+    radial-gradient(70% 60% at 30% 100%, rgb(0 170 200 / 0.16), transparent 70%);
+  --card: rgb(255 255 255 / 0.55);
+  --card-hover: rgb(255 255 255 / 0.75);
+  --card-sel: rgb(255 255 255 / 0.92);
+  --edge: rgb(0 0 0 / 0.06);
+  --rail: rgb(255 255 255 / 0.3);
+  --cover-glow: 0.5;
+}
 * { box-sizing: border-box; }
 /* Both windows are transparent: the shell / panel paints the page. */
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
@@ -69,7 +136,7 @@ input:focus { border-color: var(--focus); }
 .muted { color: var(--muted); }
 .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: #33363f; border-radius: 4px; }
+::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* Border beam (lib/Beam.svelte, inside a positioned, rounded card): a soft white light running around the border of a
@@ -95,7 +162,7 @@ input:focus { border-color: var(--focus); }
   width: 160%;
   aspect-ratio: 1;
   translate: -50% -50%;
-  background: conic-gradient(transparent 0 60%, rgb(255 255 255 / 0.05) 78%, rgb(255 255 255 / 0.35) 96%, transparent);
+  background: conic-gradient(transparent 0 60%, var(--beam-soft) 78%, var(--beam) 96%, transparent);
   animation: beam 3.2s steps(80) infinite;
 }
 :root[data-hidden] .beam > span { animation-play-state: paused; }
@@ -152,7 +219,7 @@ input:focus { border-color: var(--focus); }
 :root[data-hidden] .shimmer { animation-play-state: paused; }
 
 @media (prefers-reduced-motion: reduce) {
-  .beam > span { animation: none; background: rgb(255 255 255 / 0.14); }
+  .beam > span { animation: none; background: var(--beam-still); }
   .flap .fl { display: none; }
   .flap .hold { animation: none; }
   .shimmer { animation: none; background: none; color: var(--muted); }
