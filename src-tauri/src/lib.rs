@@ -354,7 +354,7 @@ fn glass() -> bool {
     win11() && (r.is_err() || v != 0)
 }
 
-/// Flyout: Acrylic with Windows 11 rounded corners (it has no frame). Main: dark Mica. Windows 10 gets neither.
+/// Flyout: Acrylic, main: dark Mica, both with Windows 11 rounded corners (neither has a frame). Windows 10 gets neither.
 fn apply_backdrops(app: &AppHandle) {
     use tauri::window::{Effect, EffectsBuilder};
     if !win11() {
@@ -365,10 +365,13 @@ fn apply_backdrops(app: &AppHandle) {
             let _ = w.set_effects(EffectsBuilder::new().effect(effect).build());
         }
     }
-    if let Some(Ok(h)) = app.get_webview_window("flyout").map(|w| w.hwnd()) {
-        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
-        let pref = DWMWCP_ROUND;
-        let _ = unsafe { DwmSetWindowAttribute(windows::Win32::Foundation::HWND(h.0), DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as *const _, 4) };
+    // Neither window has a Windows frame (main draws its own title bar): ask for the rounded corners explicitly.
+    for label in ["flyout", "main"] {
+        if let Some(Ok(h)) = app.get_webview_window(label).map(|w| w.hwnd()) {
+            use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+            let pref = DWMWCP_ROUND;
+            let _ = unsafe { DwmSetWindowAttribute(windows::Win32::Foundation::HWND(h.0), DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as *const _, 4) };
+        }
     }
 }
 

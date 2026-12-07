@@ -100,11 +100,59 @@ input:focus { border-color: var(--focus); }
 :root[data-hidden] .beam > span { animation-play-state: paused; }
 @keyframes beam { to { rotate: 360deg; } }
 
-/* Timer digits: the changed digit slides in (lib/Digits.svelte). */
-.digit { display: inline-block; animation: digit 0.28s ease-out; }
-@keyframes digit { from { transform: translateY(-55%); opacity: 0; } }
+/* Split-flap characters (lib/Digits.svelte: timer countdowns, verification codes). Only a changed character
+   flips, once: the old top half folds down, the new bottom half swings into place (CSS 3D, 320 ms), then the flap
+   layers are removed. Under them the real character stays hidden until it lands. */
+.flap { position: relative; display: inline-block; }
+.flap .fl { position: absolute; inset: 0; animation: flap-done 320ms; }
+.flap .fl > span { position: absolute; inset: 0; text-align: center; backface-visibility: hidden; }
+.flap .hold { animation: flap-hide 320ms; }
+.flap .up { clip-path: inset(0 0 50% 0); }
+.flap .low { clip-path: inset(50% 0 0 0); opacity: 0; animation: flap-low 320ms; }
+.flap .top { clip-path: inset(0 0 50% 0); animation: flap-top 160ms ease-in forwards; }
+.flap .bot { clip-path: inset(50% 0 0 0); animation: flap-bot 160ms 160ms linear(0, 0.55 30%, 1.04 60%, 0.99 80%, 1) both; }
+@keyframes flap-done { to { opacity: 1; } }
+@keyframes flap-hide { from, to { opacity: 0; } }
+@keyframes flap-low { from, 50% { opacity: 1; } 50.01%, to { opacity: 0; } }
+@keyframes flap-top { from { transform: perspective(90px) rotateX(0); } to { transform: perspective(90px) rotateX(-90deg); } }
+@keyframes flap-bot { from { transform: perspective(90px) rotateX(90deg); } to { transform: perspective(90px) rotateX(0); } }
+:root[data-hidden] .flap .fl { display: none; }
+:root[data-hidden] .flap .hold { animation: none; }
+
+/* Progressive blur edges (lib/edges.ts) over scrollable lists: shown only on an edge with more content beyond it.
+   Three backdrop blurs (1 / 3 / 6 px), each masked to a shorter band, so the blur deepens towards the edge.
+   Measured in Chromium: no idle cost (a beam under the edge included); scrolling costs more while it lasts. */
+.edges { position: absolute; z-index: 1; pointer-events: none; }
+.edge { position: absolute; left: 0; right: 0; height: 26px; display: none; }
+.edge.top { top: 0; }
+.edge.bottom { bottom: 0; }
+.edges[data-top] .edge.top, .edges[data-bottom] .edge.bottom { display: block; }
+.edge > i { position: absolute; inset: 0; }
+.edge > i:nth-child(1) { backdrop-filter: blur(1px); }
+.edge > i:nth-child(2) { backdrop-filter: blur(3px); }
+.edge > i:nth-child(3) { backdrop-filter: blur(6px); }
+.edge.top > i:nth-child(1) { mask-image: linear-gradient(#000 40%, transparent); }
+.edge.top > i:nth-child(2) { mask-image: linear-gradient(#000 20%, transparent 60%); }
+.edge.top > i:nth-child(3) { mask-image: linear-gradient(#000, transparent 35%); }
+.edge.bottom > i:nth-child(1) { mask-image: linear-gradient(transparent, #000 60%); }
+.edge.bottom > i:nth-child(2) { mask-image: linear-gradient(transparent 40%, #000 80%); }
+.edge.bottom > i:nth-child(3) { mask-image: linear-gradient(transparent 65%, #000); }
+
+/* Shimmer: a soft light sweeping across loading text ("Checking…", "Connecting…"). Animates only while the class
+   is on, and not in a hidden window. ~30 fps (steps) is plenty for a soft sweep. */
+.shimmer {
+  color: transparent;
+  background: linear-gradient(100deg, var(--muted) 40%, var(--text) 50%, var(--muted) 60%) 100% 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: shimmer 1.6s steps(48) infinite;
+}
+@keyframes shimmer { to { background-position: 0 0; } }
+:root[data-hidden] .shimmer { animation-play-state: paused; }
 
 @media (prefers-reduced-motion: reduce) {
   .beam > span { animation: none; background: rgb(255 255 255 / 0.14); }
-  .digit { animation: none; }
+  .flap .fl { display: none; }
+  .flap .hold { animation: none; }
+  .shimmer { animation: none; background: none; color: var(--muted); }
 }

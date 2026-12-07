@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { edges } from '../../lib/edges';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount, tick } from 'svelte';
@@ -72,7 +73,7 @@
 
 <svelte:window {onkeydown} />
 
-<div class="list" bind:this={list} role="listbox" aria-label="Clipboard history">
+<div class="list" bind:this={list} use:edges role="listbox" aria-label="Clipboard history">
   {#if conv}
     <div class="item conv" class:sel={sel === 0} role="option" tabindex="-1" aria-selected={sel === 0} onclick={copyConv} onkeydown={() => {}}>
       <span class="glyph"><Icon name="convert" /></span>

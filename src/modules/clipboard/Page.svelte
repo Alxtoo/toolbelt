@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { edges } from '../../lib/edges';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount, tick } from 'svelte';
@@ -117,7 +118,7 @@
 <svelte:window {onkeydown} />
 
 <div class="page" style:grid-template-columns="{navW}px auto minmax(0, 1fr) auto {asideW}px">
-  <nav>
+  <nav use:edges>
     <button class:active={filter === 'recent'} onclick={() => (filter = 'recent')}>
       <Icon name="clock" /> <span class="grow">Recent</span> <span class="muted">{counts.recent}</span>
     </button>
@@ -157,7 +158,7 @@
       <span class="c-type">Type</span>
       <button class="c-date" onclick={() => (asc = !asc)} title="Sort by time">Date {asc ? '↑' : '↓'}</button>
     </div>
-    <div class="tbody" bind:this={table} role="listbox" aria-label="Clips">
+    <div class="tbody" bind:this={table} use:edges role="listbox" aria-label="Clips">
       {#each sorted as c (c.id)}
         <div class="row" class:sel={c.id === selId} role="option" aria-selected={c.id === selId} tabindex="-1"
           onclick={() => (selId = c.id)} ondblclick={() => copy(c)} onkeydown={() => {}}>

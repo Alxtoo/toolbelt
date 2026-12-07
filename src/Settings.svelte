@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
   import Icon from './lib/Icon.svelte';
+  import { pieceOf } from './lib/layout';
   import type { Settings } from './lib/types';
   import { listen } from '@tauri-apps/api/event';
   import { modules } from './modules';
@@ -59,6 +60,21 @@
       lookErr = String(err);
     }
   }
+
+  // Settings → Modules: one line on what each module does (by id, so a new module only needs its modules.ts line).
+  const blurbs: Record<string, string> = {
+    clipboard: 'History of everything you copy, with search and pins',
+    timers: 'Timers and alarms with a toast and sound',
+    mail: 'Verification codes from Gmail, copied for you',
+    media: 'Now playing, with controls for every player',
+    scratch: 'A quick plain-text pad and saved notes',
+    colors: 'Pick a color anywhere on screen',
+    convert: 'Units and time zones, also from the flyout search',
+    ocr: 'Copy text from any part of the screen',
+    awake: 'Keep the PC and display awake',
+  };
+  const shownOn = (piece: string) => s?.overview.find((o) => o.id === piece)?.shown ?? false;
+  const showOn = (piece: string, shown: boolean) => (s!.overview = s!.overview.map((o) => (o.id === piece ? { ...o, shown } : o)));
 
   const loadSettings = async () => {
     s = await invoke<Settings>('get_settings');
@@ -163,12 +179,28 @@
     </div>
     {#if lookErr}<span class="err field">{lookErr}</span>{/if}
     <h3>Modules</h3>
-    {#each modules as m (m.id)}
-      <label class="check">
-        <input type="checkbox" checked={s.modules[m.id] ?? true} onchange={(e) => (s!.modules[m.id] = e.currentTarget.checked)} />
-        <span>{m.name}</span>
-      </label>
-    {/each}
+    <div class="mods">
+      {#each modules as m (m.id)}
+        {@const on = s.modules[m.id] ?? true}
+        {@const piece = pieceOf(m.id)}
+        <div class="mod" class:off={!on}>
+          <div class="mod-head">
+            <span class="mod-icon"><Icon name={m.icon} size={16} /></span>
+            <b>{m.name}</b>
+            <input type="checkbox" role="switch" class="switch" checked={on} aria-label="Enable {m.name}"
+              onchange={(e) => (s!.modules[m.id] = e.currentTarget.checked)} />
+          </div>
+          <span class="mod-desc">{blurbs[m.id] ?? ''}</span>
+          {#if piece}
+            <label class="mod-show">
+              <input type="checkbox" role="switch" class="switch small" checked={shownOn(piece)} disabled={!on}
+                onchange={(e) => showOn(piece, e.currentTarget.checked)} />
+              <span>{piece === 'tools' ? 'Quick actions on Overview' : 'Show on Overview'}</span>
+            </label>
+          {/if}
+        </div>
+      {/each}
+    </div>
     <div class="row">
       <button type="submit" class="primary">Save</button>
       {#if status}<span class:ok={status.ok} class:err={!status.ok}>{status.msg}</span>{/if}
@@ -185,14 +217,14 @@
       </div>
       {#if upd.error}<div class="state err">{upd.error}</div>{/if}
       {#if progress}
-        <div class="state">
+        <div class="state shimmer">
           Downloading {mb(progress.downloaded)}{progress.total ? ` / ${mb(progress.total)}` : ''} MB… Toolbelt restarts when it's installed.
         </div>
         <progress max={progress.total ?? undefined} value={progress.total ? progress.downloaded : undefined}></progress>
       {/if}
       {#if installErr}<div class="state err">{installErr}</div>{/if}
       <div class="row">
-        <button type="button" disabled={upd.checking || !!progress} onclick={() => invoke('update_check')}><Icon name="refresh" /> {upd.checking ? 'Checking…' : 'Check now'}</button>
+        <button type="button" disabled={upd.checking || !!progress} onclick={() => invoke('update_check')}><Icon name="refresh" /> <span class:shimmer={upd.checking}>{upd.checking ? 'Checking…' : 'Check now'}</span></button>
         {#if upd.available}
           <button type="button" class="primary" disabled={!!progress} onclick={install}><Icon name="download" /> Install {upd.available} and restart</button>
         {/if}
@@ -202,7 +234,7 @@
   <form class="settings" onsubmit={(e) => (e.preventDefault(), mailSave())}>
     <h3>Gmail verification codes</h3>
     {#if mail?.configured}
-      <div class="state" class:ok={mail.state === 'connected'} class:err={mail.state === 'error'}>
+      <div class="state" class:ok={mail.state === 'connected'} class:err={mail.state === 'error'} class:shimmer={mail.state === 'connecting'}>
         {mail.email} · {stateLabel[mail.state]}{mail.error_message ? ` — ${mail.error_message}` : ''}
       </div>
     {/if}
@@ -218,13 +250,43 @@
     <div class="row">
       <button type="submit" class="primary" disabled={busy || !email || !password}>Test & Save</button>
       {#if mail?.configured}<button type="button" disabled={busy} onclick={mailForget}>Forget</button>{/if}
-      {#if mailMsg}<span class:ok={mailMsg.ok} class:err={!mailMsg.ok}>{mailMsg.msg}</span>{/if}
+      {#if mailMsg}<span class:ok={mailMsg.ok && !busy} class:shimmer={busy} class:err={!mailMsg.ok}>{mailMsg.msg}</span>{/if}
     </div>
   </form>
 {/if}
 
 <style>
   .settings { max-width: 420px; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
+  form.settings:first-of-type { max-width: 700px; }
+  form.settings:first-of-type > :not(.mods, h2, h3, .row) { max-width: 372px; }
+  .mods { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; }
+  .mod {
+    display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; min-width: 0;
+    background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: 10px; transition: opacity var(--fast);
+  }
+  .mod.off { opacity: 0.6; }
+  .mod-head { display: flex; align-items: center; gap: 8px; }
+  .mod-head b { flex: 1; min-width: 0; font-weight: 600; }
+  .mod-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--card-sel); color: var(--text); }
+  .mod-desc { color: var(--muted); font-size: 12px; line-height: 1.35; }
+  .mod-show { flex-direction: row; align-items: center; gap: 8px; margin-top: auto; padding-top: 4px; }
+  .mod-show > span { color: var(--muted); font-size: 12px; }
+  /* Toggle switch (a checkbox with role="switch"). */
+  .switch {
+    appearance: none; flex: none; position: relative; width: 30px; height: 18px; margin: 0; padding: 0; cursor: pointer;
+    border-radius: 9px; border: 1px solid var(--border); background: var(--card-sel); transition: background var(--fast);
+  }
+  .switch::after {
+    content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+    background: var(--muted); transition: translate var(--fast), background var(--fast);
+  }
+  .switch:checked { background: var(--green); border-color: transparent; }
+  .switch:checked::after { translate: 12px 0; background: #fff; }
+  .switch.small { width: 26px; height: 16px; }
+  .switch.small::after { width: 10px; height: 10px; }
+  .switch.small:checked::after { translate: 10px 0; }
+  .switch:disabled { opacity: 0.5; cursor: default; }
+  @media (prefers-reduced-motion: reduce) { .switch, .switch::after { transition: none; } }
   h2 { margin: 0 0 4px; font-size: 16px; }
   h3 { margin: 8px 0 0; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
   label { display: flex; flex-direction: column; gap: 4px; }

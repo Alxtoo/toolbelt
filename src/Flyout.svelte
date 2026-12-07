@@ -3,6 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount, tick } from 'svelte';
   import Icon from './lib/Icon.svelte';
+  import Island from './lib/Island.svelte';
   import Mark from './lib/Mark.svelte';
   import { applyLook, enabled, type Settings } from './lib/types';
   import AwakeToggle from './modules/awake/Toggle.svelte';
@@ -15,6 +16,7 @@
   let query = $state('');
   let input = $state<HTMLInputElement>();
   let settings = $state<Settings | null>(null);
+  let islandOpen = $state(false);
   const on = (id: string) => enabled(settings, id);
   // Replays the list slide-in once per open.
   let opening = $state(false);
@@ -50,8 +52,8 @@
 <div class="panel" class:opening>
   <header>
     <span class="logo"><Mark /></span>
-    <span class="title">TOOLBELT</span>
-    <span class="spacer"></span>
+    <span class="title" class:away={islandOpen}>TOOLBELT</span>
+    <Island show={on} bind:open={islandOpen} />
     {#if on('ocr')}<button title="Copy text from screen" aria-label="Copy text from screen" onclick={() => invoke('ocr_start')}><Icon name="scan-text" /></button>{/if}
     {#if on('colors')}<button title="Pick a color" aria-label="Pick a color" onclick={() => invoke('color_start')}><Icon name="pipette" /></button>{/if}
     {#if on('awake')}<AwakeToggle />{/if}
@@ -94,8 +96,9 @@
     color: var(--muted);
   }
   .logo { color: var(--text); display: flex; }
-  .title { font-weight: 700; letter-spacing: 0.14em; font-size: 11px; color: var(--text); }
-  .spacer { flex: 1; }
+  .title { font-weight: 700; letter-spacing: 0.14em; font-size: 11px; color: var(--text); white-space: nowrap; overflow: hidden; max-width: 80px; transition: max-width 300ms ease, opacity 200ms; }
+  .title.away { max-width: 0; opacity: 0; } /* room for the open island */
+  :global(:root[data-hidden]) .title { transition: none; }
   .tiles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0 8px 6px; flex-shrink: 0; }
   .search { margin: 2px 8px 6px; padding: 5px 10px; background: var(--bg); flex-shrink: 0; }
   /* On open, the first clip rows slide in: ≤ 200 ms in all. */
@@ -110,5 +113,6 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .panel, .opening :global(.list > *) { animation: none; }
+    .title { transition: none; }
   }
 </style>

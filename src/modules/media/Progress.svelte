@@ -44,22 +44,22 @@
 {/if}
 
 <style>
-  .bar { height: 3px; border-radius: 2px; background: var(--card-sel); }
+  /* Calm on purpose: neutral white at low alpha on a faint track, no glow. It thickens on hover (with the handle) so
+     seeking stays discoverable. */
+  .bar { height: 2px; border-radius: 2px; background: rgb(255 255 255 / 0.08); transition: height var(--fast); }
   .bar.plain { margin-top: 7px; }
-  .bar span {
-    display: block; height: 100%; border-radius: 2px; background: var(--green);
-    box-shadow: 0 0 6px rgb(52 211 120 / 0.35); transition: width 1s linear;
-  }
+  .bar span { display: block; height: 100%; border-radius: 2px; background: rgb(255 255 255 / 0.45); transition: width 1s linear, background var(--fast); }
   .bar span.now { transition: none; }
   .seek { position: relative; margin-top: 2px; height: 13px; display: flex; flex-direction: column; justify-content: center; }
-  .seek:hover .bar { height: 5px; }
+  .seek:hover .bar { height: 4px; }
+  .seek:hover .bar span { background: rgb(255 255 255 / 0.7); }
   input {
     position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0;
     appearance: none; background: transparent; border: 0; border-radius: 0; cursor: pointer;
   }
   input::-webkit-slider-runnable-track { height: 100%; background: transparent; }
   input::-webkit-slider-thumb {
-    appearance: none; width: 11px; height: 11px; margin-top: 1px; border-radius: 50%;
+    appearance: none; width: 10px; height: 10px; margin-top: 1.5px; border-radius: 50%;
     background: var(--text); opacity: 0; transition: opacity var(--fast);
   }
   .seek:hover input::-webkit-slider-thumb, input:focus-visible::-webkit-slider-thumb { opacity: 1; }

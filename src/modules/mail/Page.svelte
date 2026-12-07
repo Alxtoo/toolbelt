@@ -33,7 +33,7 @@
     <div class="conn" class:ok={s.state === 'connected'} class:err={s.state === 'error'}>
       <Icon name="shield-check" />
       {#if s.configured}
-        <span class="ellipsis">{s.email} · {stateLabel[s.state]}{s.state === 'connected' ? ` · ${s.read} new email${s.read === 1 ? '' : 's'} read` : ''}{s.error_message ? ` — ${s.error_message}` : ''}</span>
+        <span class="ellipsis" class:shimmer={s.state === 'connecting'}>{s.email} · {stateLabel[s.state]}{s.state === 'connected' ? ` · ${s.read} new email${s.read === 1 ? '' : 's'} read` : ''}{s.error_message ? ` — ${s.error_message}` : ''}</span>
       {:else}
         <span class="ellipsis">{s.error_message || 'Gmail is not set up.'}</span>
       {/if}

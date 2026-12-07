@@ -17,7 +17,7 @@ Local-only, starts fast, ~0% CPU idle. UI language: English.
 | Surface | Opened by | Content |
 |---|---|---|
 | **Flyout** (~320×440, borderless, rounded, dark, anchored bottom-right above tray) | Tray single-click, global hotkey (`Ctrl+Shift+Space`, configurable) | Module cards + search box focused. Hides on blur / `Esc`. |
-| **Main window** (~900×560, normal resizable window) | Tray double-click, "Open Toolbelt" in tray menu / flyout | Full UI per module. Clipboard: left sidebar (Recent, Pinned, Collections), table (Title, Type, Date/time relative), search, preview pane. Columns are separated by draggable splitters (UI-2); the app sidebar collapses to an icon rail (UI-1). |
+| **Main window** (~900×560, resizable, own title bar: UI-4) | Tray double-click, "Open Toolbelt" in tray menu / flyout | Full UI per module. Clipboard: left sidebar (Recent, Pinned, Collections), table (Title, Type, Date/time relative), search, preview pane. Columns are separated by draggable splitters (UI-2); the app sidebar collapses to an icon rail (UI-1). |
 | **Tray menu** (right-click) | — | Open, Settings, Keep awake ✓, Start with Windows ✓, Quit |
 
 Look (v0.4, mockup `design/pretty-mockup.html`): dark glass. Two themes, picked in Settings → Appearance (UI-3), are token sets
@@ -31,8 +31,23 @@ red = alert/error, grey/muted = idle. Selection is a plain background (`--card-s
 **Border beam** (`.beam` in `app.css`): a soft white light running around an item's border, only for time-related state: a
 verification code while it is valid (flyout tile, Overview "Latest code", Codes page), a timer in its last 60 s, a fired timer or
 alarm until it is dismissed. It runs only while its window is shown (NF-1) and is a static faint border under
-`prefers-reduced-motion`. Motion: changed timer digits slide in; the flyout's first clip rows slide in once per open (≤ 200 ms);
+`prefers-reduced-motion`. Motion: changed timer digits and code characters flip (split-flap, v0.5); the flyout's first clip rows slide in once per open (≤ 200 ms);
 other animations ≤ 120 ms.
+**Motion (v0.5)**, all of it only on a change (no animation runs while nothing changes), none in a hidden window
+(`data-hidden`) and none (or a static fallback) under `prefers-reduced-motion`:
+- **Split-flap characters** (`lib/Digits.svelte`, `.flap` in `app.css`): a changed timer digit or code character flips like a
+  departure board (old top half folds down, new bottom half swings in with a spring, 320 ms); the flap layers are removed when
+  they land. Replaces the 0.4 slide.
+- **Progressive blur edges** (`lib/edges.ts`, `.edges`): scrollable lists (flyout clips, Clipboard page collections and list,
+  notes list) blur what is scrolled off, deeper towards the edge (three stacked `backdrop-filter` bands: 1/3/6 px), only on an
+  edge that has more content. Measured in Chromium (all processes): no idle cost, a beam under the edge included (~6 % with or
+  without); about +20 % of a core only while actively scrolling. Fallback if WebView2 + Acrylic shows a cost: a `mask-image` fade.
+- **Shimmer** (`.shimmer`): a soft light sweeping across loading text (Gmail "Connecting…", "Checking…" for updates, the
+  download line, "Testing the login…"); it runs only while the class is on (~30 fps steps).
+- **Island** (`lib/Island.svelte`, priority in `lib/island.ts`): see FL-1.
+**Icons** render crisp at any scaling: `lib/Icon.svelte` sizes each glyph to a whole number of device pixels and its stroke to a
+whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which Chromium snaps by stretching the drawing, with
+1.2-1.75 px strokes straddling pixels). Don't put icons in layers that are transformed by fractional amounts while at rest.
 
 ## Icons (agreed 2026-12-05)
 
@@ -101,6 +116,29 @@ other animations ≤ 120 ms.
 - **UI-3** (v0.4) Settings → Appearance: Subtle | Bold, `theme` in config.toml (default `"subtle"`, unknown values read as it).
   `set_theme` saves it at once; every save and every Windows transparency change emits `settings-changed` (settings + `glass`),
   and both windows apply it live.
+- **UI-4** (v0.5) The main window has no Windows frame (`decorations: false`, `shadow: true`, so it keeps DWM's shadow,
+  rounded corners and edge resizing; Mica stays). `lib/TitleBar.svelte`: the app mark, "Toolbelt / <page>", a drag region
+  (`data-tauri-drag-region="deep"`; double-click maximizes/restores; Win+arrows and drag-to-edge snapping keep working; the
+  Windows 11 snap-layout hover menu is lost, accepted), and minimize / maximize-restore / close in Windows' own caption glyphs
+  (Segoe Fluent Icons), the close button red on hover. The maximize glyph follows `onResized` → `isMaximized`. Close asks the
+  window to close; Rust turns that into hide-to-tray as before. Capabilities add only start-dragging, minimize,
+  toggle-maximize and close.
+- **UI-5** (v0.5) Overview layout: `overview` in config.toml is an ordered list of `{ id, width: "full" | "half", shown }` for
+  the pieces `tools` (Keep awake / OCR / Pick a color row), `media`, `mail`, `timers`, `scratch`, `clipboard`. Missing (older
+  config): the 0.4 order with the scratchpad hidden. Read leniently: unknown or repeated ids dropped, a bad width reads as the
+  piece's default, missing pieces appended with their defaults. A piece shows only if one of its modules is enabled.
+  "Edit layout" on the Overview: drag a card (pointer events; the grip also takes arrow keys) to reorder among the visible cards,
+  toggle full/half width, hide; hidden cards are listed as "+ name" chips to bring back; Cancel / Done (Done saves through
+  `save_settings`, and every window follows `settings-changed`). Settings → Modules is a grid of module cards: icon, name, one-line
+  description, an enable switch and "Show on Overview" (the three quick-action modules share the `tools` row's switch);
+  saved with the form.
+- **FL-1** (v0.5) Flyout island: a small dark pill in the flyout header shows one item, by priority: a fired timer/alarm (until
+  dismissed) > a valid verification code > the next running timer (countdown) > the playing track. When the item changes (a new
+  code, a newly fired timer, another next timer, another track) it springs open (CSS `linear()` spring on its width, the header's
+  title steps aside) to the long text for 4 s, then stays compact while the item is relevant; nothing relevant: no pill. Click:
+  that page in the main window. It ticks once a second only while a timer runs or a code is held, and only while shown.
+- **MD-4** (v0.5) The media progress bar is calm: neutral white (45 % alpha) on a faint track, 2 px, no glow; on hover it grows to
+  4 px, brightens and shows the handle, so seeking stays discoverable. Seeking itself is unchanged (MD-3).
 - **UI-2** (v0.3) `src/lib/Splitter.svelte`: a draggable column divider (pointer drag, ←/→ keys, double-click resets), width clamped to the page's min/max and persisted per splitter (localStorage). Used by the Clipboard page (collections | list | preview) and the Scratchpad page (notes | editor).
 - Flyout placement (2026-12-06): sized in logical px (380×560) for the monitor it opens on, bottom-right of that monitor's work area (12 px margin, clamped). It opens on the monitor under the cursor: the tray's for a tray click, where you work for the hotkey. Re-applied on DPI changes.
 
@@ -116,6 +154,7 @@ UI pass (agreed 2026-12-06, mockup `design/ui-pass-mockup.html`): flyout 380×56
 M5 (2026-12-06): the free Overview slot holds the Scratchpad card; a quick-actions row on top (Keep awake, Copy text from screen, Pick a color); sidebar adds Scratchpad and Colors before Settings.
 v0.2: converter (CV-1, sidebar "Convert" before Settings), auto-update (UP-1), clearer hotkey errors (HK-1), mixed-DPI flyout fix.
 v0.4: two looks with Windows glass (UI-3), no accent bars or dots, border beam for time-related state, seekable media timeline except browsers (MD-3).
+v0.5: own title bar (UI-4), Overview layout + module cards (UI-5), flyout island (FL-1), calm media bar (MD-4), split-flap digits, blur edges, shimmer, crisp icons.
 v0.3: image preview fix (CSP `connect-src` for IPC), selection without accent bars, collapsible sidebar (UI-1), splitters (UI-2), all media sessions (MD-2), converter reference (CV-2), color editor + saved palette (CP-2), saved notes (SP-2), timer creator with +1/+5 and pause (AL-2).
 
 ## Workflow

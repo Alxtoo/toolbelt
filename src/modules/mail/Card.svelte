@@ -3,6 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
   import Beam from '../../lib/Beam.svelte';
+  import Digits from '../../lib/Digits.svelte';
   import Icon from '../../lib/Icon.svelte';
   import { ticker } from '../timers/types';
   import { copy, live, remaining, status, type MailStatus } from './types';
@@ -43,7 +44,7 @@
       {/if}
     </div>
     {#if latest}
-      <span class="code">{latest.code}</span>
+      <span class="code"><Digits text={latest.code} /></span>
       {#if big}<span class="meta ellipsis">{latest.sender} · {Math.ceil(remaining(latest, now) * 10)} min left</span>{/if}
       <div class="bar"><span style:width="{remaining(latest, now) * 100}%"></span></div>
     {:else if error || !s.configured}
@@ -51,7 +52,7 @@
       <button class="link" onclick={() => invoke('open_main', { view: 'settings' })}>Open settings</button>
     {:else}
       <span class="none">No code</span>
-      <span class="meta ellipsis">{s.state === 'connected' ? 'Waiting for mail' : s.state === 'connecting' ? 'Connecting…' : 'Gmail codes off'}</span>
+      <span class="meta ellipsis" class:shimmer={s.state === 'connecting'}>{s.state === 'connected' ? 'Waiting for mail' : s.state === 'connecting' ? 'Connecting…' : 'Gmail codes off'}</span>
     {/if}
   </div>
 {/if}

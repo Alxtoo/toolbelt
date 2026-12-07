@@ -45,7 +45,6 @@
 
 <style>
   .card {
-    grid-column: 1 / -1; /* full width on the Overview grid */
     min-width: 0;
     padding: 10px 12px 12px;
     background: var(--card);

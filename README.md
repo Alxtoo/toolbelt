@@ -32,8 +32,10 @@ The installer isn't signed yet, so Windows SmartScreen shows a warning on the fi
 - **Convert:** type `10 km to mi`, `72f in c`, `1.5 GB to MiB`, `14:30 paris to tokyo` or `now in tokyo` on the Convert page, or straight into the panel's search box: the result shows on top, `Enter` copies it. The page's Reference lists every unit, alias and time-zone name.
 - **Updates:** Toolbelt checks GitHub once a day and shows a notification when a new version is out. Install it from Settings → Updates; nothing is installed without your click.
 - **Appearance:** Settings → Appearance switches between Subtle and Bold at once. On Windows 11 the windows use the system glass (Acrylic / Mica), unless "Transparency effects" is off.
-- **Layout:** collapse the sidebar with the button at its bottom; drag the column dividers to resize panes (double-click resets).
-- **Modules:** each one can be turned off in Settings.
+- **Layout:** collapse the sidebar with the button at its bottom; drag the column dividers to resize panes (double-click resets). The window has its own title bar: drag it to move, double-click it to maximize; Win+arrows and dragging to a screen edge snap as usual. Closing it keeps Toolbelt running in the tray.
+- **Overview:** "Edit layout" lets you drag the cards into another order (or move them with the arrow keys on the grip), make each one full or half width, hide it, or bring a hidden one back; "Done" saves.
+- **Panel:** the pill at the top of the panel shows the one thing that matters now (a finished timer, a new code, the next timer, the song playing) and opens briefly when it changes; click it to jump to that page.
+- **Modules:** Settings → Modules turns each one on or off and chooses whether it shows on the Overview.
 
 Data lives in `%APPDATA%\Toolbelt` (`toolbelt.db`, `config.toml`).
 

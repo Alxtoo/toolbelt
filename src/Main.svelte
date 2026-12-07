@@ -3,7 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount, type ComponentProps } from 'svelte';
   import Icon from './lib/Icon.svelte';
-  import Mark from './lib/Mark.svelte';
+  import TitleBar from './lib/TitleBar.svelte';
   import { load, save } from './lib/persist';
   import { enabled, type Settings as S } from './lib/types';
   import { modules } from './modules';
@@ -20,11 +20,14 @@
   onMount(() => {
     const load = async () => (settings = await invoke<S>('get_settings'));
     load();
-    const un = listen<string>('navigate', (e) => {
-      view = e.payload;
-      load();
-    });
-    return () => un.then((f) => f());
+    const uns = [
+      listen<string>('navigate', (e) => {
+        view = e.payload;
+        load();
+      }),
+      listen<S>('settings-changed', (e) => (settings = e.payload)), // e.g. the Overview's layout, saved from Overview
+    ];
+    return () => uns.forEach((u) => u.then((f) => f()));
   });
 </script>
 
@@ -33,9 +36,10 @@
     aria-current={view === id ? 'page' : undefined}><Icon name={icon} /><span class="label">{name}</span></button>
 {/snippet}
 
+<div class="window">
+<TitleBar page={view === 'overview' ? 'Overview' : view === 'settings' ? 'Settings' : page?.name} />
 <div class="shell" class:collapsed>
   <nav>
-    <div class="brand"><span class="logo"><Mark /></span><span class="title">TOOLBELT</span></div>
     {@render item('overview', 'overview', 'Overview')}
     {#each active as m (m.id)}
       {@render item(m.id, m.icon, m.name)}
@@ -59,18 +63,16 @@
     {/if}
   </main>
 </div>
+</div>
 
 <style>
-  .shell { height: 100%; display: grid; grid-template-columns: 150px minmax(0, 1fr); background: var(--tint), var(--bg); }
+  .window { height: 100%; display: flex; flex-direction: column; background: var(--tint), var(--bg); }
+  .shell { flex: 1; min-height: 0; display: grid; grid-template-columns: 150px minmax(0, 1fr); border-top: 1px solid var(--border); }
   .shell.collapsed { grid-template-columns: 48px minmax(0, 1fr); }
   nav { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; background: var(--rail); border-right: 1px solid var(--border); }
-  .brand { display: flex; align-items: center; gap: 8px; padding: 2px 6px 10px; }
-  .logo { color: var(--text); display: flex; }
-  .title { font-weight: 700; letter-spacing: 0.14em; font-size: 11px; }
   nav button { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 7px; color: var(--muted); text-align: left; white-space: nowrap; }
   .collapsed nav { padding: 10px 6px; }
-  .collapsed .label, .collapsed .title { display: none; }
-  .collapsed .brand { padding: 2px 0 10px; justify-content: center; }
+  .collapsed .label { display: none; }
   .collapsed nav button { justify-content: center; padding: 7px 0; }
   .toggle { margin-top: 4px; }
   nav button:hover { color: var(--text); }

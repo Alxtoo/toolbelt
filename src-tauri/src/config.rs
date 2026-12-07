@@ -18,6 +18,52 @@ pub struct Config {
     pub check_updates: bool,
     /// Look: "subtle" or "bold" (see `theme`). Applies live to both windows.
     pub theme: String,
+    /// The Overview's cards, in order (see `overview`). A disabled module's card never shows, whatever this says.
+    #[serde(deserialize_with = "overview")]
+    pub overview: Vec<OverviewItem>,
+}
+
+/// One Overview card: `id` names the piece (`OVERVIEW_IDS`), `width` is "full" or "half" (of the two-column grid).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct OverviewItem {
+    pub id: String,
+    pub width: String,
+    pub shown: bool,
+}
+
+/// The Overview pieces and their default layout (the 0.4 order; the scratchpad starts hidden).
+const OVERVIEW_IDS: [(&str, &str, bool); 6] =
+    [("tools", "full", true), ("media", "half", true), ("mail", "half", true), ("timers", "half", true), ("scratch", "half", false), ("clipboard", "full", true)];
+
+fn default_overview() -> Vec<OverviewItem> {
+    OVERVIEW_IDS.iter().map(|&(id, width, shown)| OverviewItem { id: id.into(), width: width.into(), shown }).collect()
+}
+
+/// Reads a layout leniently (hand-edited config, an older or newer version): unknown and repeated ids are dropped,
+/// a bad width reads as the piece's default, and pieces it lacks are appended with their defaults.
+fn normalize_overview(items: Vec<OverviewItem>) -> Vec<OverviewItem> {
+    let defaults = default_overview();
+    let mut out: Vec<OverviewItem> = Vec::new();
+    for mut it in items {
+        let Some(d) = defaults.iter().find(|d| d.id == it.id) else { continue };
+        if out.iter().any(|o| o.id == it.id) {
+            continue;
+        }
+        if it.width != "full" && it.width != "half" {
+            it.width = d.width.clone();
+        }
+        out.push(it);
+    }
+    for d in defaults {
+        if !out.iter().any(|o| o.id == d.id) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+fn overview<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<OverviewItem>, D::Error> {
+    Ok(normalize_overview(Vec::deserialize(d)?))
 }
 
 impl Default for Config {
@@ -31,6 +77,7 @@ impl Default for Config {
             mail_address: String::new(),
             check_updates: true,
             theme: "subtle".into(),
+            overview: default_overview(),
         }
     }
 }
@@ -90,5 +137,43 @@ mod tests {
         assert_eq!(toml::from_str::<Config>("theme = \"bold\"").unwrap().theme, "bold");
         assert_eq!(theme("neon"), "subtle");
         assert_eq!(theme("bold"), "bold");
+    }
+
+    #[test]
+    fn overview_layout_migrates_and_normalizes() {
+        let old: Config = toml::from_str("history_limit = 10").unwrap();
+        assert_eq!(old.overview, default_overview(), "an older config.toml gets the 0.4 order");
+        let ids: Vec<_> = old.overview.iter().map(|i| (i.id.as_str(), i.shown)).collect();
+        assert_eq!(ids, [("tools", true), ("media", true), ("mail", true), ("timers", true), ("scratch", false), ("clipboard", true)]);
+
+        let c: Config = toml::from_str(
+            r#"
+            [[overview]]
+            id = "clipboard"
+            width = "half"
+            shown = true
+            [[overview]]
+            id = "nope"
+            width = "full"
+            shown = true
+            [[overview]]
+            id = "media"
+            width = "huge"
+            shown = false
+            [[overview]]
+            id = "clipboard"
+            width = "full"
+            shown = false
+            "#,
+        )
+        .unwrap();
+        let got: Vec<_> = c.overview.iter().map(|i| (i.id.as_str(), i.width.as_str(), i.shown)).collect();
+        assert_eq!(got[..2], [("clipboard", "half", true), ("media", "half", false)], "order kept, bad width -> default, repeats and unknown ids dropped");
+        assert_eq!(got.len(), 6, "missing pieces appended");
+        assert_eq!(got[2..].iter().map(|g| g.0).collect::<Vec<_>>(), ["tools", "mail", "timers", "scratch"]);
+
+        // Round trip through the file format.
+        let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        assert_eq!(back.overview, c.overview);
     }
 }

@@ -34,6 +34,8 @@
         "height": 560,
         "minWidth": 640,
         "minHeight": 400,
+        "decorations": false,
+        "shadow": true,
         "transparent": true,
         "theme": "Dark",
         "visible": false,

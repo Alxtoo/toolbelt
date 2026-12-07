@@ -1,3 +1,5 @@
+import type { OverviewItem } from './layout';
+
 export interface Settings {
   hotkey: string;
   ocr_hotkey: string;
@@ -7,6 +9,8 @@ export interface Settings {
   start_with_windows: boolean;
   check_updates: boolean;
   theme: 'subtle' | 'bold';
+  /** Overview cards in order (src/lib/layout.ts). */
+  overview: OverviewItem[];
   /** The window has a Windows backdrop to show through (output only). */
   glass?: boolean;
   /** Config field -> why that hotkey isn't registered (output only). */

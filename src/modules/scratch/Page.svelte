@@ -1,5 +1,6 @@
 <script lang="ts">
   // Scratchpad page: saved notes on the left (resizable), the live scratchpad or the open note on the right.
+  import { edges } from '../../lib/edges';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
@@ -91,7 +92,7 @@
 </script>
 
 <div class="page" style:grid-template-columns="{listW}px auto minmax(0, 1fr)">
-  <nav aria-label="Notes">
+  <nav aria-label="Notes" use:edges>
     <button class="item" class:sel={open === null} onclick={() => (open = null)}>
       <Icon name="notebook" /><span class="grow">Scratchpad</span>
     </button>
