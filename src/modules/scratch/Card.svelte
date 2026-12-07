@@ -1,6 +1,9 @@
 <script lang="ts">
   // Scratchpad: one note, autosaved 500 ms after typing stops. `page` = the full-height main-window page.
   // noteId: edit that saved note instead (same autosave); `text` mirrors the content out so the page can snapshot it.
+  // The page edits with the live Markdown editor (editor.ts, loaded on demand); the Overview card stays a plain
+  // textarea over the same Markdown.
+  import type { Editor } from './editor';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
@@ -19,6 +22,9 @@
   });
   let error = $state('');
   let area = $state<HTMLTextAreaElement>();
+  let host = $state<HTMLDivElement>();
+  let ed: Editor | undefined;
+  let gone = false;
   let timer: number | undefined;
 
   async function save() {
@@ -33,27 +39,63 @@
     }
   }
 
-  function oninput(e: Event) {
-    typed = (e.currentTarget as HTMLTextAreaElement).value;
+  function edited(t: string) {
+    typed = t;
     clearTimeout(timer);
     timer = window.setTimeout(save, 500);
+  }
+  const oninput = (e: Event) => edited((e.currentTarget as HTMLTextAreaElement).value);
+
+  async function startEditor(t: string) {
+    try {
+      const { createEditor } = await import('./editor');
+      if (gone || !host) return;
+      ed = createEditor(host, t, {
+        label: id === null ? 'Scratchpad' : 'Note',
+        change: (s) => ((value = s), edited(s)),
+        blur: save,
+        error: (m) => (error = m),
+      });
+    } catch (err) {
+      error = `Editor failed to load: ${err}`;
+    }
+  }
+
+  /** The page's "Image" button. */
+  export function insertImages(files: File[]) {
+    ed?.insertImages(files);
   }
 
   onMount(() => {
     const get = id === null ? invoke<string>('scratch_get') : invoke<string>('note_get', { id });
-    get.then((t) => (value = t), (err) => (error = String(err)));
+    get.then(
+      (t) => {
+        value = t;
+        if (page) startEditor(t);
+      },
+      (err) => (error = String(err)),
+    );
     // Edits from the other surface; never overwrite what is being typed here.
     const un = listen<string>('scratch-changed', (e) => {
-      if (id === null && document.activeElement !== area && timer === undefined) value = e.payload;
+      const typing = page ? ed?.view.hasFocus : document.activeElement === area;
+      if (id === null && !typing && timer === undefined) {
+        value = e.payload;
+        ed?.set(e.payload);
+      }
     });
-    return () => (save(), un.then((f) => f()));
+    return () => ((gone = true), save(), ed?.destroy(), un.then((f) => f()));
   });
 </script>
 
 <div class="card" class:page>
   {#if !page}<h3>Scratchpad</h3>{/if}
-  <textarea bind:this={area} bind:value {oninput} onblur={save} onkeydown={(e) => e.key !== 'Escape' && e.stopPropagation()}
-    placeholder="Notes, snippets, anything…" spellcheck="false" aria-label={id === null ? 'Scratchpad' : 'Note'}></textarea>
+  {#if page}
+    <!-- svelte-ignore a11y_no_static_element_interactions (keys are for the editor inside) -->
+    <div class="md" bind:this={host} onkeydown={(e) => e.key !== 'Escape' && e.stopPropagation()}></div>
+  {:else}
+    <textarea bind:this={area} bind:value {oninput} onblur={save} onkeydown={(e) => e.key !== 'Escape' && e.stopPropagation()}
+      placeholder="Notes, snippets, anything…" spellcheck="false" aria-label={id === null ? 'Scratchpad' : 'Note'}></textarea>
+  {/if}
   {#if error}<div class="error">{error}</div>{/if}
 </div>
 
@@ -76,6 +118,6 @@
     height: calc(6 * 1.45em + 14px);
   }
   textarea:focus { border-color: var(--focus); }
-  .page textarea { flex: 1; height: auto; padding: 10px 12px; font-size: 13px; }
+  .md { flex: 1; min-height: 0; }
   .error { color: var(--red); font-size: 11px; }
 </style>

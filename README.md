@@ -29,6 +29,11 @@ The installer isn't signed yet, so Windows SmartScreen shows a warning on the fi
 - **Media:** the Media page lists every player that reports to Windows (browser tabs, Spotify, …), each with its own controls. Click or drag the progress bar to seek (apps like Spotify or YouTube Music; browser tabs keep a read-only bar).
 - **Colors:** click a swatch to edit it (hex, RGB, HSL) and save it to your palette with a name.
 - **Scratchpad:** "Save as note" keeps a copy of the scratchpad in a list of notes you can reopen, rename, copy and delete.
+  On the Scratchpad page the text is live Markdown (headings, lists, task lists, quotes, code, links, tables) with
+  `$…$` / `$$…$$` formulas (KaTeX). Paste, drop or insert images; drag one to move it, drag its corner to resize.
+  Ctrl+click a link to open it in your browser. Export a note as a Markdown file (images in a `<name>_files` folder,
+  Obsidian-style `![alt|300](…)` widths), a self-contained HTML file, a PDF (print → "Microsoft Print to PDF") or
+  copy it as rich text for Word, Outlook or Google Docs.
 - **Convert:** type `10 km to mi`, `72f in c`, `1.5 GB to MiB`, `14:30 paris to tokyo` or `now in tokyo` on the Convert page, or straight into the panel's search box: the result shows on top, `Enter` copies it. On the page, suggestions complete units and cities as you type (`↑` `↓` to pick, `Enter` or `Tab` to insert, `Shift+Enter` always copies), and past conversions stay in a history you can reload, copy or delete. The Reference on the About page lists every unit, alias and time-zone name.
 - **About:** version, the changelog from GitHub, your hotkeys and the converter reference.
 - **Updates:** Toolbelt checks GitHub once a day and shows a notification when a new version is out. Install it from Settings → Updates; nothing is installed without your click.

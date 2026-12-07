@@ -1,10 +1,16 @@
 //! Scratchpad (M5): one plain-text note in SQLite, saved by the UI (debounced).
 //! Notes (v0.3): "Save as note" snapshots it into a list of saved notes, each editable on its own.
+//! v0.5: the text is Markdown; images live in `images` (SP-3), exports and links below (SP-4).
+
+pub mod images;
 
 use crate::Db;
+use base64::Engine;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
+use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 const MAX_BYTES: usize = 1_000_000;
 
@@ -23,6 +29,26 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 
 pub fn setup(app: &AppHandle) {
     migrate(&app.state::<Db>().0.lock().unwrap()).expect("scratch migration");
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let texts = all_texts(&app.state::<Db>().0.lock().unwrap());
+        match texts {
+            Ok(t) => {
+                let gone = images::sweep(&images::dir(), t.iter().map(String::as_str), std::time::SystemTime::now());
+                if !gone.is_empty() {
+                    eprintln!("scratch: removed {} unused image(s)", gone.len());
+                }
+            }
+            Err(e) => eprintln!("scratch: image sweep skipped: {e}"),
+        }
+    });
+}
+
+/// The scratchpad and every note: what the image sweep must not break.
+fn all_texts(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut st = conn.prepare("SELECT text FROM scratch UNION ALL SELECT text FROM notes")?;
+    let rows = st.query_map([], |r| r.get(0))?;
+    rows.collect()
 }
 
 fn load(conn: &Connection) -> rusqlite::Result<String> {
@@ -158,6 +184,95 @@ pub fn scratch_set(app: AppHandle, db: State<Db>, text: String) -> Result<(), St
     Ok(())
 }
 
+// ---------- images, export, links (SP-3, SP-4) ----------
+
+/// Stores an image sent as the raw request body; returns its name (`<sha256>.<ext>`).
+#[tauri::command]
+pub fn scratch_image_save(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected image bytes".into());
+    };
+    images::save(&images::dir(), bytes)
+}
+
+/// A file name from a note title: no characters Windows forbids, at most 80 chars.
+fn file_name(title: &str) -> String {
+    let s: String = title.chars().filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c)).take(80).collect();
+    let s = s.trim().trim_end_matches('.').to_string();
+    if s.is_empty() { "Scratchpad".into() } else { s }
+}
+
+/// The native save dialog, run in Rust so the webview never names a path to write.
+async fn ask_path(app: &AppHandle, title: &str, filter: &str, ext: &str) -> Option<PathBuf> {
+    let mut d = app.dialog().file().set_file_name(format!("{}.{ext}", file_name(title))).add_filter(filter, &[ext]);
+    if let Some(w) = app.get_webview_window("main") {
+        d = d.set_parent(&w);
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    d.save_file(move |p| {
+        let _ = tx.send(p);
+    });
+    rx.await.ok().flatten().and_then(|p| p.into_path().ok())
+}
+
+fn data_uri(name: &str) -> Option<String> {
+    let ct = images::content_type(name)?;
+    let b = std::fs::read(images::dir().join(name)).ok()?;
+    Some(format!("data:{ct};base64,{}", base64::engine::general_purpose::STANDARD.encode(b)))
+}
+
+/// Markdown file: images are copied to `<name>_files/` beside it and linked relatively. Returns the path, None if cancelled.
+#[tauri::command]
+pub async fn scratch_export_md(app: AppHandle, title: String, text: String) -> Result<Option<String>, String> {
+    let Some(path) = ask_path(&app, &title, "Markdown", "md").await else { return Ok(None) };
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "note".into());
+    let folder = format!("{stem}_files");
+    let (md, names) = images::rewrite_md(&text, &folder);
+    if !names.is_empty() {
+        let dest = path.with_file_name(&folder);
+        std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+        for n in &names {
+            let src = images::dir().join(n);
+            if src.exists() {
+                std::fs::copy(&src, dest.join(n)).map_err(|e| format!("{n}: {e}"))?;
+            }
+        }
+    }
+    std::fs::write(&path, md).map_err(|e| e.to_string())?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// Self-contained HTML file: the page's rendered document with images inlined as data URIs.
+#[tauri::command]
+pub async fn scratch_export_html(app: AppHandle, title: String, html: String) -> Result<Option<String>, String> {
+    let Some(path) = ask_path(&app, &title, "Web page", "html").await else { return Ok(None) };
+    std::fs::write(&path, images::rewrite_srcs(&html, data_uri)).map_err(|e| e.to_string())?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// CF_HTML ("HTML Format"): a header with byte offsets, then the fragment wrapped in a document.
+fn cf_html(fragment: &str) -> String {
+    const PRE: &str = "<html><body>\r\n<!--StartFragment-->";
+    const POST: &str = "<!--EndFragment-->\r\n</body></html>";
+    let header = |a: usize, b: usize, c: usize, d: usize| {
+        format!("Version:0.9\r\nStartHTML:{a:010}\r\nEndHTML:{b:010}\r\nStartFragment:{c:010}\r\nEndFragment:{d:010}\r\n")
+    };
+    let start = header(0, 0, 0, 0).len();
+    let (fs, fe) = (start + PRE.len(), start + PRE.len() + fragment.len());
+    format!("{}{PRE}{fragment}{POST}", header(start, fe + POST.len(), fs, fe))
+}
+
+fn file_url(p: &std::path::Path) -> String {
+    format!("file:///{}", images::pct(&p.to_string_lossy().replace('\\', "/"), b"/:"))
+}
+
+/// "Copy as rich text": HTML (images as file URLs, which Word and Outlook read) plus the Markdown as plain text.
+#[tauri::command]
+pub fn scratch_copy_rich(app: AppHandle, html: String, text: String) -> Result<(), String> {
+    let html = images::rewrite_srcs(&html, |n| Some(file_url(&images::dir().join(n))));
+    crate::modules::clipboard::copy(&app, crate::modules::clipboard::Captured::Text { text, html: Some(cf_html(&html)) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +324,30 @@ mod tests {
         c.execute("DELETE FROM notes WHERE id = ?1", [a]).unwrap();
         assert_eq!(titles(&c), ["Ideas"]);
         assert_eq!(load(&c).unwrap(), "", "notes never touch the live scratchpad");
+    }
+
+    #[test]
+    fn texts_for_the_sweep() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        store(&c, "scratch").unwrap();
+        note_create_db(&c, "note", 1).unwrap();
+        assert_eq!(all_texts(&c).unwrap(), ["scratch", "note"]);
+    }
+
+    #[test]
+    fn cf_html_offsets() {
+        let s = cf_html("<b>é</b>");
+        let num = |k: &str| -> usize { s.split(&format!("{k}:")).nth(1).unwrap()[..10].parse().unwrap() };
+        assert_eq!(&s[num("StartFragment")..num("EndFragment")], "<b>é</b>", "offsets count UTF-8 bytes");
+        assert!(s[num("StartHTML")..].starts_with("<html>"));
+        assert_eq!(num("EndHTML"), s.len());
+    }
+
+    #[test]
+    fn file_names() {
+        assert_eq!(file_name(" a/b:c*?. "), "abc");
+        assert_eq!(file_name("<>"), "Scratchpad");
+        assert_eq!(file_url(std::path::Path::new("C:\\Users\\A B\\x.png")), "file:///C:/Users/A%20B/x.png");
     }
 }

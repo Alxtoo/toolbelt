@@ -472,6 +472,8 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_flyout(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol("tbimg", |_, req| modules::scratch::images::serve(req.uri().path()).map(std::borrow::Cow::Owned))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, sc, ev| {
@@ -547,6 +549,10 @@ pub fn run() {
             modules::scratch::note_update,
             modules::scratch::note_rename,
             modules::scratch::note_delete,
+            modules::scratch::scratch_image_save,
+            modules::scratch::scratch_export_md,
+            modules::scratch::scratch_export_html,
+            modules::scratch::scratch_copy_rich,
             modules::ocr::ocr_start,
             modules::colors::color_start,
             modules::colors::color_list,

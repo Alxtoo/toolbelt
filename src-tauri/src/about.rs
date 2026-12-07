@@ -1,5 +1,5 @@
 //! About page (AB-1): the changelog from GitHub's releases API, fetched here rather than in the WebView so the CSP stays
-//! closed, cached for the session; and `open_url`, which hands an https link to the default browser.
+//! closed, cached for the session; and `open_url`, which hands an http(s) link to the default browser.
 
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
@@ -83,16 +83,17 @@ pub async fn changelog(cache: State<'_, Changelog>) -> Result<Vec<Release>, Stri
     Ok(r)
 }
 
-/// Only absolute https URLs, without credentials; returned re-serialized (percent-encoded).
+/// Only absolute http(s) URLs with a host and without credentials; returned re-serialized (percent-encoded).
+/// The changelog renderer already keeps only https links; scratchpad notes may hold http ones.
 fn checked(url: &str) -> Result<Url, String> {
     let u = Url::parse(url.trim()).map_err(|_| format!("Not a link: {url}"))?;
-    if u.scheme() != "https" || u.host_str().is_none() || !u.username().is_empty() || u.password().is_some() {
-        return Err(format!("Only https links open: {url}"));
+    if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none_or(str::is_empty) || !u.username().is_empty() || u.password().is_some() {
+        return Err(format!("Only http and https links open: {url}"));
     }
     Ok(u)
 }
 
-/// Opens an https link in the default browser (the WebView itself never navigates away).
+/// Opens a web link in the default browser (About changelog, Ctrl+click in the scratchpad); the WebView never navigates away.
 #[tauri::command]
 pub fn open_url(url: String) -> Result<(), String> {
     use windows::core::{HSTRING, w};
@@ -125,10 +126,11 @@ mod tests {
     }
 
     #[test]
-    fn only_https_links_open() {
+    fn only_web_links_open() {
         assert_eq!(checked(" https://github.com/Alxtoo/toolbelt/pull/1 ").unwrap().as_str(), "https://github.com/Alxtoo/toolbelt/pull/1");
         assert_eq!(checked("https://example.com/a b\"c").unwrap().as_str(), "https://example.com/a%20b%22c", "encoded for the shell");
-        for bad in ["http://github.com", "javascript:alert(1)", "file:///C:/Windows/system32/calc.exe", "ms-settings:", "https://user:pw@github.com", "/relative", "", "C:\\x.exe"] {
+        assert!(checked("http://x.org").is_ok());
+        for bad in ["javascript:alert(1)", "file:///C:/Windows/system32/calc.exe", "data:text/html,x", "ms-settings:", "mailto:a@b.c", "https://", "https://user:pw@github.com", "/relative", "", "C:\\x.exe"] {
             assert!(checked(bad).is_err(), "{bad}");
         }
     }

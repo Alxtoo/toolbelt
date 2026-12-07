@@ -99,6 +99,36 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
 - **AW-1** Keep-awake toggle: a power request (system + display required) held while on; off at every start, never persisted. Toggle in the flyout header (coffee, amber when on), the tray menu ("Keep awake" ✓) and the Overview; all stay in sync. Amber tray dot while on.
 - **SP-1** Scratchpad: one plain-text note in SQLite, autosaved ~500 ms after typing stops, max 1 MB (larger input is rejected, previous text kept). Sidebar page (full height) and an Overview card; an edit on one surface never overwrites text being typed on the other.
 - **SP-2** (v0.3) Saved notes: "Save as note" snapshots the scratchpad into `notes` (SQLite: title, text, created/updated time); the live scratchpad stays as it is. Title = first non-blank line (80 chars), and follows the first line on edits until the note is renamed. The Scratchpad page shows the list (last edited first) left of the editor, with a splitter; a note opens in the editor area with the same autosave and 1 MB cap; rename (button or double-click), copy (a normal copy), delete (click twice).
+- **SP-3** (v0.5) Live Markdown: the Scratchpad page edits with CodeMirror 6 (lazy-loaded chunk, so the flyout, Overview card
+  and startup don't load it; those stay a plain textarea over the same text). The stored text is still plain Markdown in
+  `scratch`/`notes`, byte for byte what was typed (the editor never re-serializes), so old notes load unchanged. Decorations
+  render it in place and show the syntax where the caret is (Obsidian-like): headings, bold/italic/strike, inline code, links,
+  bullet and task lists (click a checkbox to toggle), quotes, code fences, rules, GFM tables (rendered when the caret is
+  outside), inline `$…$` and block `$$…$$` math (KaTeX, MathML output: no fonts ship; click a formula to edit its source;
+  pandoc rules, so `$5 and $10` stays text). Ctrl+B / Ctrl+I wrap the selection; Enter continues lists.
+  Images: paste, drop (the main window has `dragDropEnabled: false` so HTML5 drops reach the page; `main.ts` cancels drops
+  elsewhere so a file never navigates the app) or the Image button. `scratch_image_save` takes the raw bytes, checks magic
+  bytes (PNG, JPEG, GIF, WebP) and ≤ 20 MB, and stores `data_dir()/images/<sha256>.<ext>` (re-saving refreshes the file's
+  age). The note references it Obsidian-style by bare name, `![alt|300](<sha256>.png)`, `|300` = width in px, never base64.
+  The `tbimg` URI scheme (WebView2: `http://tbimg.localhost/<name>`, the only addition to CSP `img-src`) serves only names
+  matching `^[0-9a-f]{64}\.(png|jpe?g|gif|webp)$` from that folder, with their content type and `nosniff`; anything else is
+  404. Images display only for such names (no network or `data:` images). Drag an image to move its Markdown; drag its
+  corner to set `|width`. At startup an image is deleted only if no scratchpad/note text mentions its name (loose match:
+  any 64-hex run before an image extension) and it is older than 24 h (protects unsaved edits).
+  Security: nothing typed or pasted is parsed as HTML. Raw HTML in the Markdown shows as source. Widgets build their DOM
+  directly or from `markdown.ts` (markdown-it, `html: false`, links only http(s)/mailto, KaTeX `trust: false`) through
+  DOMPurify. Rendered links never navigate the webview; Ctrl+click calls `open_url` (shared with About), which accepts only http(s) URLs
+  with a host and no credentials (parsed in Rust) and hands them to the default browser (`ShellExecuteW`). Pasted HTML with formatting becomes
+  Markdown (turndown on an inert `DOMParser` document; only web links/images survive, images as links); other HTML pastes
+  as plain text.
+- **SP-4** (v0.5) Export (Export menu, for the scratchpad or the open note, from what is on screen): **Copy as rich text**
+  (CF_HTML + the Markdown as plain text through the clipboard module's write path, recorded in the history like other
+  Toolbelt copies; images as `file:///` URLs into the image folder, formulas as `$TeX$` code since Word/Docs don't read
+  MathML), **Markdown file** (images copied to `<name>_files/` beside it, links rewritten to `<name>_files/<sha>.png`
+  with the `|300` width kept: Obsidian honours it, GitHub/VS Code show the image at natural size), **HTML file** (one file:
+  images inlined as data URIs, formulas as MathML, its own CSP `default-src 'none'`), **PDF** (the same document printed
+  from a hidden frame sandboxed without scripts: the Windows print dialog, "Microsoft Print to PDF"). The save dialog runs
+  in Rust (tauri-plugin-dialog, no JS permission), so the webview never chooses a path to write.
 - **OC-1** Screenshot OCR: hotkey (default `Ctrl+Alt+Shift+T`, configurable) or button opens a frozen, dimmed overlay of the monitor under the cursor; drag a rectangle; Windows.Media.Ocr (user-profile languages, else English) reads it locally; the text is copied as a normal copy and a toast says "Text copied (N chars)" (never the text) or that none was found. `Esc`, right-click or switching away cancels. The capture stays in memory only and is dropped when the overlay closes.
 - **CP-1** Color picker: hotkey (default `Ctrl+Alt+Shift+C`) or button opens the same overlay with a magnifier loupe (zoomed pixels + hex). Click copies `#RRGGBB` and adds it to a history (SQLite, last 24, a re-pick moves to the top). "Colors" page: history swatches, "hex" copies `#RRGGBB`, "rgb" copies `rgb(r, g, b)`, Clear empties the history.
 - **CP-2** (v0.3) Color editor and saved palette: clicking a swatch (history or saved) or "New color" opens an editor: preview, hex input, R/G/B and H/S/L sliders with number fields, all kept in sync (HSL kept as floats, so rgb→hsl→rgb is exact), optional name (≤100 chars). Save adds it to the **Saved** palette (`saved_colors` table: hex, name, created_at), separate from the history and untouched by Clear; editing a saved color offers "Save changes" (edit / rename in place) and "Save as new". Saved colors copy as hex or rgb and can be deleted.
@@ -174,7 +204,7 @@ UI pass (agreed 2026-12-06, mockup `design/ui-pass-mockup.html`): flyout 380×56
 M5 (2026-12-06): the free Overview slot holds the Scratchpad card; a quick-actions row on top (Keep awake, Copy text from screen, Pick a color); sidebar adds Scratchpad and Colors before Settings.
 v0.2: converter (CV-1, sidebar "Convert" before Settings), auto-update (UP-1), clearer hotkey errors (HK-1), mixed-DPI flyout fix.
 v0.4: two looks with Windows glass (UI-3), no accent bars or dots, border beam for time-related state, seekable media timeline except browsers (MD-3).
-v0.5: own title bar (UI-4), Overview layout + module cards (UI-5), flyout island (FL-1), calm media bar (MD-4), split-flap digits, blur edges, shimmer, crisp icons.
+v0.5: own title bar (UI-4), Overview layout + module cards (UI-5), flyout island (FL-1), calm media bar (MD-4), split-flap digits, blur edges, shimmer, crisp icons; converter suggestions (CV-3) and history (CV-4), About page with changelog (AB-1); live Markdown scratchpad with math and images (SP-3), exports (SP-4).
 v0.3: image preview fix (CSP `connect-src` for IPC), selection without accent bars, collapsible sidebar (UI-1), splitters (UI-2), all media sessions (MD-2), converter reference (CV-2), color editor + saved palette (CP-2), saved notes (SP-2), timer creator with +1/+5 and pause (AL-2).
 
 ## Workflow

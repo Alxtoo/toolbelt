@@ -32,6 +32,9 @@ tauri-plugin-updater = "2"
 # About page changelog (AB-1): the reqwest/rustls the updater already pulls in, no new crates.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
+sha2 = "0.10"
+base64 = "0.23"
+tauri-plugin-dialog = "2"
 
 [dependencies.windows]
 version = "0.61"
