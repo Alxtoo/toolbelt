@@ -137,6 +137,7 @@
   .big .label { font-weight: 600; }
   .row.fired .label { color: var(--red); }
   .countdown { font: 600 18px/1.3 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; color: var(--amber); }
+  .countdown.muted { color: var(--muted); }
   .countdown.paused { color: var(--muted); }
   .left { font-weight: 600; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--amber); }
   .x { color: var(--muted); padding: 3px; display: flex; }

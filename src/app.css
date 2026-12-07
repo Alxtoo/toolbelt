@@ -4,6 +4,7 @@
   --bg: #121317; /* main window page */
   --panel: #17181d; /* flyout panel */
   --rail: #17181d; /* main window sidebar */
+  --popup: #1b1c22; /* menus and suggestion lists over content: always opaque, even on glass */
   --card: #1f2127;
   --card-hover: #262931;
   --card-sel: #2c3039;

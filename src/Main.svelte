@@ -38,7 +38,7 @@
 {/snippet}
 
 <div class="window">
-<TitleBar page={view === 'overview' ? 'Overview' : view === 'settings' ? 'Settings' : page?.name} />
+<TitleBar page={view === 'overview' ? 'Overview' : view === 'settings' ? 'Settings' : view === 'about' ? 'About' : page?.name} />
 <div class="shell" class:collapsed>
   <nav>
     {@render item('overview', 'overview', 'Overview')}

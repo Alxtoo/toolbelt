@@ -161,9 +161,10 @@
   .err { color: var(--red); font-size: 12px; }
   .empty { grid-column: 1 / -1; padding: 30px; text-align: center; }
 
-  .slot { position: relative; min-width: 0; display: grid; border-radius: 9px; }
+  /* minmax(0, 1fr): an implicit `auto` track would grow to a long no-wrap title and push the card off-screen. */
+  .slot { position: relative; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: 9px; }
   .slot.full { grid-column: 1 / -1; }
-  .content { min-width: 0; display: grid; }
+  .content { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
   .editing .slot { cursor: grab; touch-action: none; outline: 1px dashed rgb(255 255 255 / 0.2); outline-offset: 2px; }
   .editing .content { opacity: 0.75; }
   .slot.dragging { cursor: grabbing; z-index: 1; outline-color: rgb(255 255 255 / 0.45); }
