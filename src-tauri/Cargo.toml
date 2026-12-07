@@ -29,6 +29,9 @@ keyring = { version = "3", features = ["windows-native"] }
 futures-util = { version = "0.3.34", default-features = false }
 zeroize = "1.9.2"
 tauri-plugin-updater = "2"
+# About page changelog (AB-1): the reqwest/rustls the updater already pulls in, no new crates.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [dependencies.windows]
 version = "0.61"

@@ -1,7 +1,7 @@
 // node --test scripts/ : the unit / time-zone converter (src/modules/convert/convert.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { convert, fmt, unitTable, zoneAliasTable } from '../src/modules/convert/convert.ts';
+import { applySuggestion, convert, fmt, nextPlaceholder, sameDraft, suggest, unitTable, usage, zoneAliasTable } from '../src/modules/convert/convert.ts';
 
 const d = (q, now) => convert(q, now)?.display ?? null;
 
@@ -89,4 +89,80 @@ test('reference panel lists only what parses', () => {
   }
   const july = Date.UTC(2026, 6, 1, 10);
   for (const z of zoneAliasTable()) for (const a of z.aliases) assert.ok(convert(`12:00 utc to ${a}`, july), a);
+});
+
+// Suggestions at the end of `text` (or for a selection), as their inserted strings.
+const ins = (text, start = text.length, end = start, freq) => suggest(text, start, end, freq).items.map((i) => i.insert);
+
+test('suggestions: units after a number, by commonness', () => {
+  const k = ins('10 k');
+  assert.deepEqual(k.slice(0, 2), ['km ', 'kg '], 'common first, a space follows a source unit');
+  for (const u of ['K ', 'KB ', 'km/h ']) assert.ok(k.includes(u), u); // kelvin, kilobyte, speed
+  assert.equal(suggest('10 k', 4).from, 3, 'replaces the typed "k"');
+  assert.equal(ins('10 km')[0], 'km ', 'exact match first');
+  assert.equal(ins('10 ').length, 8, 'any unit, capped');
+  assert.deepEqual(ins('10'), [], 'still typing the number');
+  assert.deepEqual(ins('10 xyz'), []);
+  assert.equal(ins('10 sq i')[0], 'sq in ', 'multi-word alias');
+});
+
+test('suggestions: after to/in only the same dimension', () => {
+  const t = suggest('10 km to ', 9).items;
+  assert.ok(t.length > 0 && t.every((i) => convert(`10 km to ${i.insert}`)), 'every target converts');
+  assert.ok(!t.some((i) => i.insert === 'km'), 'not the source unit');
+  assert.ok(ins('10 kg in ').every((u) => convert(`1 kg to ${u}`)));
+  assert.ok(ins('10 in to ').includes('cm'), '"in" as a unit, then "to"');
+  assert.deepEqual(ins('10 km ').slice(0, 2), ['to m', 'to mi'], 'after a complete source unit: "to <unit>"');
+  assert.equal(suggest('10 km t', 7).from, 6, '"t" becomes "to …"');
+  assert.deepEqual(ins('10 km to mi'), [], 'complete: no popup, Enter copies');
+  assert.deepEqual(ins('72 f to c'), []);
+});
+
+test('suggestions: cities around a time, templates when empty', () => {
+  assert.ok(ins('14:30 pa').includes('Paris '));
+  assert.ok(ins('14:30 paris to to').some((s) => s === 'Tokyo'), 'target city, no trailing space');
+  assert.ok(ins('9am new y').includes('New York '));
+  assert.ok(ins('now in ').includes('Tokyo'));
+  assert.ok(ins('now ')[0].startsWith('in '), '"now " -> "in <city>"');
+  assert.ok(ins('14:30 paris ')[0].startsWith('to '));
+  assert.deepEqual(ins('now in tokyo'), []);
+  assert.deepEqual(ins(''), ['<n> <unit> to <unit>', '<time> <city> to <city>', 'now in <city>']);
+  assert.deepEqual(ins('no'), ['now in <city>']);
+  assert.deepEqual(ins('ti'), ['time in <city>']);
+  assert.deepEqual(ins('hello'), []);
+});
+
+test('suggestions: history frequency ranks up, templates fill placeholders', () => {
+  const f = usage([{ expr: '10 nmi to kn', uses: 1 }, { expr: '3 knots in mph', uses: 4 }, { expr: '9am paris to lima', uses: 2 }, { expr: 'now in lima', uses: 1 }]);
+  assert.equal(f.get('u:kn'), 5);
+  assert.equal(f.get('u:nmi'), 1);
+  assert.equal(f.get('z:lima'), 3);
+  assert.equal(ins('10 k', 4, 4, f)[0], 'kn ', 'used 5 times beats km');
+  assert.equal(ins('14:30 l', 7, 7, f)[0], 'Lima ');
+  // Template: insert, then each accepted suggestion moves to the next placeholder.
+  let s = applySuggestion('', suggest('', 0), '<n> <unit> to <unit>');
+  assert.deepEqual(s, { text: '<n> <unit> to <unit>', start: 0, end: 3 });
+  let text = '10' + s.text.slice(3); // typed over "<n>"
+  const p = nextPlaceholder(text, 2); // Tab
+  assert.deepEqual(p, { start: 3, end: 9 });
+  const u = suggest(text, p.start, p.end);
+  assert.equal(u.items.find((i) => i.label === 'km')?.insert, 'km', 'no extra space before " to"');
+  s = applySuggestion(text, u, 'km');
+  assert.deepEqual(s, { text: '10 km to <unit>', start: 9, end: 15 });
+  const v = suggest(s.text, s.start, s.end);
+  assert.ok(v.items.every((i) => convert(`1 km to ${i.insert}`)));
+  s = applySuggestion(s.text, v, 'mi');
+  assert.deepEqual(s, { text: '10 km to mi', start: 11, end: 11 });
+  // A caret inside a word replaces the whole word.
+  const w = suggest('10 k to mi', 4);
+  assert.equal(applySuggestion('10 k to mi', w, w.items[0].insert).text, '10 km to mi');
+  assert.deepEqual(ins('10 km to mi', 0, 5), [], 'a plain selection gets nothing');
+});
+
+test('same draft = same first token', () => {
+  assert.ok(sameDraft('10 km to m', '10 km to mi'));
+  assert.ok(sameDraft('10 km to mi', '10 km to'), 'backspacing');
+  assert.ok(!sameDraft('10 km to mi', '10 kg to lb'), 'a different conversion keeps its entry');
+  assert.ok(!sameDraft('10 km to mi', '100 km to mi'));
+  assert.ok(!sameDraft('', ''));
 });

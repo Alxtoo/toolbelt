@@ -285,3 +285,185 @@ export function convert(input: string, now = Date.now()): Conversion | null {
   if (q.length < 4 || q.length > 80) return null;
   return convertUnits(q) ?? convertTime(q, now);
 }
+
+// ---------- suggestions (CV-3) ----------
+
+export interface Suggestion {
+  kind: 'unit' | 'zone' | 'keyword' | 'template';
+  label: string; // shown in the list
+  detail: string; // muted, right of the label
+  insert: string; // replaces text[from, to)
+}
+export interface Suggestions {
+  from: number;
+  to: number;
+  partial: string; // what the user typed of the current token (text[from, caret))
+  items: Suggestion[];
+}
+
+const MAX_ITEMS = 8;
+// Built-in "commonly used" weights (unlisted = 0); the user's history adds to them (see usage()).
+const commonUnits: Record<string, number> = {
+  km: 10, m: 9, mi: 9, cm: 8, ft: 8, in: 7, mm: 6, yd: 4, kg: 9, g: 8, lb: 9, oz: 7, '°C': 10, '°F': 10, K: 4,
+  L: 8, ml: 8, gal: 6, cup: 5, 'fl oz': 5, 'km/h': 8, mph: 8, 'm/s': 5, kn: 3, 'm²': 6, 'ft²': 5, ha: 4, acre: 4, 'km²': 4,
+  KB: 6, MB: 8, GB: 9, TB: 6, MiB: 5, GiB: 6, mbit: 4, h: 8, min: 8, s: 7, d: 6, wk: 4, yr: 4, ms: 5,
+};
+const commonZones: Record<string, number> = {
+  utc: 10, 'new york': 10, london: 9, paris: 9, tokyo: 9, 'los angeles': 8, berlin: 7, sydney: 7, local: 6, chicago: 6,
+  'san francisco': 6, singapore: 6, 'hong kong': 6, dubai: 6, mumbai: 5, shanghai: 5, beijing: 5, toronto: 5, cet: 5, pst: 5, est: 5,
+  seoul: 4, 'sao paulo': 4, moscow: 4,
+};
+
+interface Cand { names: string[]; key: string; weight: number; detail: (name: string) => string; label: (name: string) => string }
+
+const lower = (s: string) => s.toLowerCase().replace(/\s+/g, ' ');
+const unitCand = (u: Unit): Cand => ({
+  names: [u.sym, ...u.aliases], key: 'u:' + u.sym, weight: commonUnits[u.sym] ?? 0,
+  detail: (n) => (n === u.sym ? '' : `${u.sym} · `) + dimNames[u.dim], label: (n) => n,
+});
+const zoneLabel = (n: string) => (/^(?:[a-z]{1,3}|[a-z]{2}[sd]t)$/.test(n) && n !== 'rio' ? n.toUpperCase() : n.replace(/\b\w/g, (c) => c.toUpperCase()));
+let zoneCands: Cand[] | undefined;
+function zoneList(): Cand[] {
+  if (!zoneCands) {
+    const by = new Map<string, string>([['local', 'this PC'], ['utc', 'UTC']]);
+    for (const [a, tz] of Object.entries(zoneAliases)) by.set(a, tz);
+    for (const [c, tz] of cities()) if (!by.has(c)) by.set(c, tz);
+    zoneCands = [...by].map(([n, tz]) => ({ names: [n], key: 'z:' + n, weight: commonZones[n] ?? 0, detail: () => tz, label: zoneLabel }));
+  }
+  return zoneCands;
+}
+
+/** Candidates whose name starts with `partial`, best first: exact match (2+ chars), then weight + history, then shortest. */
+function rank(cands: Cand[], partial: string, freq: Map<string, number>): { name: string; c: Cand }[] {
+  const p = lower(partial);
+  const out: { name: string; c: Cand; score: number }[] = [];
+  for (const c of cands) {
+    const name = c.names.filter((n) => lower(n).startsWith(p)).sort((a, b) => (a === c.names[0] ? -1 : b === c.names[0] ? 1 : a.length - b.length))[0];
+    if (name === undefined) continue;
+    const exact = p.length >= 2 && lower(name) === p;
+    out.push({ name, c, score: (exact ? 100 : 0) + c.weight + 4 * Math.min(freq.get(c.key) ?? 0, 10) });
+  }
+  return out.sort((a, b) => b.score - a.score || a.name.length - b.name.length || a.name.localeCompare(b.name)).slice(0, MAX_ITEMS);
+}
+
+/** History -> how often each unit (`u:km`) and zone name (`z:paris`) was used, counting each entry's runs. */
+export function usage(history: { expr: string; uses: number }[]): Map<string, number> {
+  const f = new Map<string, number>();
+  const add = (k: string, n: number) => f.set(k, (f.get(k) ?? 0) + n);
+  for (const { expr, uses } of history) {
+    const q = expr.trim();
+    const m = unitRe.exec(q);
+    for (const k of m ? m[2].matchAll(kwRe) : []) {
+      const [a, b] = [unit(m![2].slice(0, k.index)), unit(m![2].slice(k.index + k[0].length))];
+      if (a && b) {
+        add('u:' + a.sym, uses);
+        add('u:' + b.sym, uses);
+        break;
+      }
+    }
+    const n = nowRe.exec(q);
+    const t = n ? [n[1]] : tzRe.exec(q)?.slice(4) ?? [];
+    for (const z of t) if (z && zone(z)) add('z:' + lower(z.trim()), uses);
+  }
+  return f;
+}
+
+export const templates: Suggestion[] = [
+  { kind: 'template', label: '<n> <unit> to <unit>', detail: 'Units', insert: '<n> <unit> to <unit>' },
+  { kind: 'template', label: '<time> <city> to <city>', detail: 'Time zones', insert: '<time> <city> to <city>' },
+  { kind: 'template', label: 'now in <city>', detail: 'Current time', insert: 'now in <city>' },
+];
+const PLACEHOLDER = /<\w+>/g;
+const TIME_START = /^(?:\d{1,2}:\d{2}\s*(?:am|pm)?|\d{1,2}\s*(?:am|pm)|now|time)(?=\s)/i;
+const NUM_START = new RegExp(`^${NUM}`);
+const tzKwRe = /\s+(?:to|in|into)(?=\s)/gi;
+
+/**
+ * Suggestions for the token being typed at the caret (`start`) or for the selected `<placeholder>`. Context-aware: after a
+ * number any unit, after `to` units of the source's dimension; cities around a time; templates on an empty input.
+ * Empty when the input already converts (so Enter copies), or nothing fits.
+ */
+export function suggest(text: string, start: number, end = start, freq = new Map<string, number>()): Suggestions {
+  const sel = text.slice(start, end);
+  // A caret inside a word replaces the rest of it too ("10 k|m" -> "10 km"); a selected placeholder is replaced whole.
+  const to = sel ? end : end + /^\S*/.exec(text.slice(end))![0].length;
+  const none: Suggestions = { from: start, to, partial: '', items: [] };
+  if (sel && !/^<\w+>$/.test(sel)) return none;
+  const before = text.slice(0, start);
+  const after = text.slice(to);
+  if (convert(text)) return none; // complete: Enter copies
+  const b = before.trimStart();
+  const sp = after && /^\s/.test(after) ? '' : ' '; // a source unit or zone gets a space before what comes next
+  const out = (partial: string, items: Suggestion[]): Suggestions => ({ from: start - partial.length, to, partial, items });
+  const map = (kind: Suggestion['kind'], r: { name: string; c: Cand }[], f: (s: string) => string) =>
+    r.map(({ name, c }) => ({ kind, label: f(c.label(name)), detail: c.detail(name), insert: f(c.label(name)) }));
+  // "to <x>" items after a complete source ("10 km ", "10 km t", "14:30 paris to").
+  const kwItems = (tail: string, kw: string, cands: Cand[], kind: Suggestion['kind']) =>
+    out(tail, map(kind, rank(cands, '', freq), (s) => `${kw} ${s}`));
+
+  if (!b) return after.trim() ? none : out('', templates);
+  const t = TIME_START.exec(b);
+  if (t) {
+    const rest = b.slice(t[0].length);
+    const kw = /^(?:now|time)$/i.test(t[0]) ? 'in' : 'to';
+    for (const k of rest.matchAll(tzKwRe)) {
+      const left = rest.slice(0, k.index);
+      if (!left.trim() || zone(left)) {
+        const partial = rest.slice(k.index + k[0].length).trimStart();
+        return out(partial, map('zone', rank(zoneList(), partial, freq), (s) => s));
+      }
+    }
+    const tail = /^(.*\S)\s+(\S*)$/.exec(rest);
+    if (tail && zone(tail[1]) && kw.startsWith(tail[2].toLowerCase())) return kwItems(tail[2], kw, zoneList(), 'keyword');
+    const partial = rest.trimStart();
+    // "now " -> "in <city>"; "14:30 t" -> "to <city>" (an empty source after a time lists source cities).
+    if (!tail && (partial || kw === 'in') && kw.startsWith(partial.toLowerCase())) return kwItems(partial, kw, zoneList(), 'keyword');
+    return out(partial, map('zone', rank(zoneList(), partial, freq), (s) => s + sp));
+  }
+  const n = NUM_START.exec(b);
+  if (n) {
+    const rest = b.slice(n[0].length);
+    if (!rest) return none; // still typing the number
+    for (const k of rest.matchAll(kwRe)) {
+      const src = unit(rest.slice(0, k.index));
+      if (src) {
+        const partial = rest.slice(k.index + k[0].length).trimStart();
+        const same = defined.filter((u) => u.dim === src.dim && u !== src).map(unitCand);
+        return out(partial, map('unit', rank(same, partial, freq), (s) => s));
+      }
+    }
+    const tail = /^(.*\S)\s+(\S*)$/.exec(rest);
+    const src = tail && unit(tail[1]);
+    if (src && 'to'.startsWith(tail[2].toLowerCase())) {
+      return kwItems(tail[2], 'to', defined.filter((u) => u.dim === src.dim && u !== src).map(unitCand), 'keyword');
+    }
+    const partial = rest.trimStart();
+    return out(partial, map('unit', rank(defined.map(unitCand), partial, freq), (s) => s + sp));
+  }
+  // Letters only: the "now in" / "time in" templates.
+  if (/^[a-z]+$/i.test(b)) {
+    const items = templates.slice(2).concat({ ...templates[2], label: 'time in <city>', insert: 'time in <city>' });
+    return out(b, items.filter((i) => i.insert.startsWith(b.toLowerCase())));
+  }
+  return none;
+}
+
+/** The next `<placeholder>` at or after `from` (else the first one), as a selection. */
+export function nextPlaceholder(text: string, from: number): { start: number; end: number } | null {
+  const all = [...text.matchAll(PLACEHOLDER)];
+  const m = all.find((x) => x.index >= from) ?? all[0];
+  return m ? { start: m.index, end: m.index + m[0].length } : null;
+}
+
+/** Inserts a suggestion; the caret goes to the next placeholder (selected) if any, else after the insertion. */
+export function applySuggestion(text: string, s: { from: number; to: number }, insert: string): { text: string; start: number; end: number } {
+  const t = text.slice(0, s.from) + insert + text.slice(s.to);
+  const caret = s.from + insert.length;
+  return { text: t, ...(nextPlaceholder(t, s.from) ?? { start: caret, end: caret }) };
+}
+
+/** Still typing the same conversion: one is a prefix of the other. "10 km to m" -> "10 km to mi" yes, "10 kg to lb" no. */
+export function sameDraft(a: string, b: string): boolean {
+  const [x, y] = [lower(a.trim()), lower(b.trim())];
+  return x !== '' && y !== '' && (x.startsWith(y) || y.startsWith(x));
+}

@@ -9,6 +9,7 @@
   import { modules } from './modules';
   import Overview from './Overview.svelte';
   import Settings from './Settings.svelte';
+  import About from './About.svelte';
 
   let view = $state('overview');
   let settings = $state<S | null>(null);
@@ -45,6 +46,7 @@
       {@render item(m.id, m.icon, m.name)}
     {/each}
     <span class="spacer"></span>
+    {@render item('about', 'info', 'About')}
     {@render item('settings', 'gear', 'Settings')}
     <button class="toggle" onclick={() => (collapsed = !collapsed)} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
       aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed}>
@@ -54,6 +56,8 @@
   <main>
     {#if view === 'settings'}
       <Settings onsaved={(s) => (settings = s)} />
+    {:else if view === 'about'}
+      <About {settings} go={(v) => (view = v)} />
     {:else if view === 'overview'}
       <Overview {settings} />
     {:else if page?.Page}
