@@ -109,12 +109,18 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   Images: paste, drop (the main window has `dragDropEnabled: false` so HTML5 drops reach the page; `main.ts` cancels drops
   elsewhere so a file never navigates the app) or the Image button. `scratch_image_save` takes the raw bytes, checks magic
   bytes (PNG, JPEG, GIF, WebP) and ≤ 20 MB, and stores `data_dir()/images/<sha256>.<ext>` (re-saving refreshes the file's
-  age). The note references it Obsidian-style by bare name, `![alt|300](<sha256>.png)`, `|300` = width in px, never base64.
+  age; the temp file is created exclusively under an unpredictable name). The note references it Obsidian-style by bare
+  name, `![alt|300](<sha256>.png)`, `|300` = width in px, never base64.
   The `tbimg` URI scheme (WebView2: `http://tbimg.localhost/<name>`, the only addition to CSP `img-src`) serves only names
   matching `^[0-9a-f]{64}\.(png|jpe?g|gif|webp)$` from that folder, with their content type and `nosniff`; anything else is
-  404. Images display only for such names (no network or `data:` images). Drag an image to move its Markdown; drag its
-  corner to set `|width`. At startup an image is deleted only if no scratchpad/note text mentions its name (loose match:
-  any 64-hex run before an image extension) and it is older than 24 h (protects unsaved edits).
+  404. Every read (serving and exports) re-checks the file: its real path (links/junctions resolved) is in the real image
+  folder, it is read with a 20 MB cap, and its magic bytes match its extension; else 404 / an export error. Images display
+  only for such names written literally in the text (no network or `data:` images, no entity- or escape-encoded names).
+  Drag an image to move its Markdown; drag its corner to set `|width`. At startup an image is deleted only if no
+  scratchpad/note text mentions its hash (loose match: those 64 hex chars anywhere, any case, so everything that can
+  display is kept) and it is older than 24 h (protects unsaved edits); the database stays locked from reading the texts
+  to the last delete, so a save can't slip in between. Known limit: no budget on decoded pixels (a small file can still
+  be a huge image).
   Security: nothing typed or pasted is parsed as HTML. Raw HTML in the Markdown shows as source. Widgets build their DOM
   directly or from `markdown.ts` (markdown-it, `html: false`, links only http(s)/mailto, KaTeX `trust: false`) through
   DOMPurify. Rendered links never navigate the webview; Ctrl+click calls `open_url` (shared with About), which accepts only http(s) URLs
@@ -125,10 +131,15 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   (CF_HTML + the Markdown as plain text through the clipboard module's write path, recorded in the history like other
   Toolbelt copies; images as `file:///` URLs into the image folder, formulas as `$TeX$` code since Word/Docs don't read
   MathML), **Markdown file** (images copied to `<name>_files/` beside it, links rewritten to `<name>_files/<sha>.png`
-  with the `|300` width kept: Obsidian honours it, GitHub/VS Code show the image at natural size), **HTML file** (one file:
-  images inlined as data URIs, formulas as MathML, its own CSP `default-src 'none'`), **PDF** (the same document printed
-  from a hidden frame sandboxed without scripts: the Windows print dialog, "Microsoft Print to PDF"). The save dialog runs
-  in Rust (tauri-plugin-dialog, no JS permission), so the webview never chooses a path to write.
+  with the `|300` width kept: Obsidian honours it, GitHub/VS Code show the image at natural size; a file already there is
+  reused only if identical, otherwise the copy goes to `<sha>-1.png`, `-2`… and the link follows), **HTML file** (one file:
+  images inlined as data URIs, at most 50 MB of them in total, formulas as MathML, its own CSP `default-src 'none';
+  img-src data:`), **PDF** (the same document printed from a hidden frame sandboxed without scripts, CSP images only from
+  `tbimg`: the Windows print dialog, "Microsoft Print to PDF"). Only `<img src>` values naming a stored image are
+  rewritten (tags and attributes parsed, never a text replace); a missing or damaged image fails the export or copy with
+  its name. Markdown and HTML files are written to a temp file beside the target and renamed over it only once everything
+  is written. The save dialog runs in Rust (tauri-plugin-dialog, no JS permission), so the webview never chooses a path
+  to write. Known limit: an https link may open in an app registered for that site (Windows "apps for websites").
 - **OC-1** Screenshot OCR: hotkey (default `Ctrl+Alt+Shift+T`, configurable) or button opens a frozen, dimmed overlay of the monitor under the cursor; drag a rectangle; Windows.Media.Ocr (user-profile languages, else English) reads it locally; the text is copied as a normal copy and a toast says "Text copied (N chars)" (never the text) or that none was found. `Esc`, right-click or switching away cancels. The capture stays in memory only and is dropped when the overlay closes.
 - **CP-1** Color picker: hotkey (default `Ctrl+Alt+Shift+C`) or button opens the same overlay with a magnifier loupe (zoomed pixels + hex). Click copies `#RRGGBB` and adds it to a history (SQLite, last 24, a re-pick moves to the top). "Colors" page: history swatches, "hex" copies `#RRGGBB`, "rgb" copies `rgb(r, g, b)`, Clear empties the history.
 - **CP-2** (v0.3) Color editor and saved palette: clicking a swatch (history or saved) or "New color" opens an editor: preview, hex input, R/G/B and H/S/L sliders with number fields, all kept in sync (HSL kept as floats, so rgb→hsl→rgb is exact), optional name (≤100 chars). Save adds it to the **Saved** palette (`saved_colors` table: hex, name, created_at), separate from the history and untouched by Clear; editing a saved color offers "Save changes" (edit / rename in place) and "Save as new". Saved colors copy as hex or rgb and can be deleted.
@@ -152,13 +163,16 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   The example buttons are gone.
 - **CV-4** (v0.5) Convert history: `convert_history` table (expression, result as shown, copied text, time, uses). Recorded when a
   result is copied (Enter, Shift+Enter, Copy) and when a valid result stays unchanged for 2 s; a later record of the same draft
-  (one expression is a prefix of the other, e.g. `10 km to m` -> `10 km to mi`) replaces the row the auto-record created, a copy keeps it. Re-running an
+  (one expression is a prefix of the other, e.g. `10 km to m` -> `10 km to mi`) replaces the row the auto-record created, a copy (from the result or the history list) keeps it. Re-running an
   expression moves it to the top (uses + 1); last 200 kept. The page lists it: click loads, copy, delete, Clear all (click twice).
 - **AB-1** (v0.5) About page (sidebar, above Settings): version and a link to Settings → Updates; the changelog: GitHub's releases
   API (`/repos/Alxtoo/toolbelt/releases?per_page=20`) fetched in Rust with reqwest (the updater's, no new crates), User-Agent
-  `Toolbelt`, 10 s timeout, cached in memory for the run, only when the page opens, and only on a "Load changelog" click when
-  update checks are off. Release notes are untrusted Markdown: `marked` then DOMPurify with a tag allowlist, `href`/`title` only,
-  https-only links, no images (alt text kept). Links never navigate the WebView: `open_url` (Rust, `ShellExecuteW`) opens
+  `Toolbelt`, 10 s timeout, the answer streamed with a 2 MB cap, redirects followed only over https to api.github.com or
+  github.com; cached in memory for the run, only when the page opens, and only on a "Load changelog" click when
+  update checks are off. A rate limit (403/429) says when to retry if GitHub sends `retry-after` or `x-ratelimit-reset`.
+  Release notes are untrusted Markdown: `marked` then DOMPurify with a tag allowlist, `href`/`title` only,
+  https-only links, no images (alt text kept). "View on GitHub" shows only for an `https://github.com/` URL without
+  credentials or port (checked in Rust). Links never navigate the WebView: `open_url` (Rust, `ShellExecuteW`) opens
   absolute https URLs without credentials in the default browser; no opener plugin or extra capability. Also the hotkeys (from
   the settings) and the converter Reference (CV-2). Loading shows `.shimmer` placeholders.
 - **HK-1** Hotkey errors name the hotkey and its purpose and say why: not a valid hotkey, already used by another app, or the same as another Toolbelt hotkey. Saving re-registers only changed hotkeys (rollback on failure); startup failures show next to the field.

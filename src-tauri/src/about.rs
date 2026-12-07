@@ -8,6 +8,7 @@ use tauri::{State, Url};
 
 const RELEASES: &str = "https://api.github.com/repos/Alxtoo/toolbelt/releases?per_page=20";
 const MAX_BODY: usize = 20_000; // chars per release note
+const MAX_RESPONSE: usize = 2 * 1024 * 1024; // the whole answer, read as it streams
 
 #[derive(Default)]
 pub struct Changelog(Mutex<Option<Vec<Release>>>);
@@ -45,10 +46,27 @@ fn parse(json: &str) -> Result<Vec<Release>, String> {
             tag: r.tag_name,
             date: r.published_at.unwrap_or_default(),
             body: r.body.unwrap_or_default().chars().take(MAX_BODY).collect(),
-            url: r.html_url,
+            url: github_url(&r.html_url),
             prerelease: r.prerelease,
         })
         .collect())
+}
+
+/// A release's page, only if it is an https link on github.com without credentials; else empty (no button).
+fn github_url(url: &str) -> String {
+    checked(url).ok().filter(|u| u.scheme() == "https" && u.host_str() == Some("github.com") && u.port().is_none()).map(|u| u.to_string()).unwrap_or_default()
+}
+
+/// The rate-limit message, with when to retry if GitHub says (`retry-after` seconds or `x-ratelimit-reset` unix time).
+fn limit_msg(retry_after: Option<&str>, reset: Option<&str>, now: u64) -> String {
+    let wait = retry_after
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .or_else(|| reset.and_then(|s| s.trim().parse::<u64>().ok()).map(|t| t.saturating_sub(now)));
+    match wait {
+        Some(s) if s < 90 => "GitHub's rate limit is reached. Try again in a minute.".into(),
+        Some(s) => format!("GitHub's rate limit is reached. Try again in {} minutes.", s.div_ceil(60).min(24 * 60)),
+        None => "GitHub's rate limit is reached. Try again later.".into(),
+    }
 }
 
 async fn fetch() -> Result<Vec<Release>, String> {
@@ -58,18 +76,40 @@ async fn fetch() -> Result<Vec<Release>, String> {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-    let client = reqwest::Client::builder().user_agent("Toolbelt").timeout(Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
-    let res = client
+    // Redirects (a renamed repo) are followed only to GitHub over https.
+    let redirects = reqwest::redirect::Policy::custom(|a| {
+        let ok = a.url().scheme() == "https" && matches!(a.url().host_str(), Some("api.github.com" | "github.com")) && a.previous().len() < 5;
+        if ok { a.follow() } else { a.stop() }
+    });
+    let client = reqwest::Client::builder()
+        .user_agent("Toolbelt")
+        .timeout(Duration::from_secs(10))
+        .redirect(redirects)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut res = client
         .get(RELEASES)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
         .map_err(|e| if e.is_timeout() { "GitHub didn't answer in time.".to_string() } else { "Couldn't reach GitHub. Are you offline?".to_string() })?;
     match res.status().as_u16() {
-        200 => parse(&res.text().await.map_err(|e| e.to_string())?),
-        403 | 429 => Err("GitHub's rate limit is reached. Try again in an hour.".into()),
-        s => Err(format!("GitHub answered {s}.")),
+        200 => {}
+        403 | 429 => {
+            let h = |k: &str| res.headers().get(k).and_then(|v| v.to_str().ok());
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            return Err(limit_msg(h("retry-after"), h("x-ratelimit-reset"), now));
+        }
+        s => return Err(format!("GitHub answered {s}.")),
     }
+    let mut body = vec![];
+    while let Some(chunk) = res.chunk().await.map_err(|_| "The changelog download failed.".to_string())? {
+        if body.len() + chunk.len() > MAX_RESPONSE {
+            return Err("Unexpected answer from GitHub: too large.".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    parse(&String::from_utf8_lossy(&body))
 }
 
 /// Release notes, newest first. Fetched once per run (only when the About page asks), then served from memory.
@@ -123,6 +163,19 @@ mod tests {
         let long = format!(r#"[{{"tag_name":"v1","body":"{}","html_url":"https://x"}}]"#, "a".repeat(MAX_BODY + 10));
         assert_eq!(parse(&long).unwrap()[0].body.len(), MAX_BODY);
         assert!(parse(r#"{"message":"API rate limit exceeded"}"#).is_err());
+        let with_url = |u: &str| parse(&format!(r#"[{{"tag_name":"v1","html_url":"{u}"}}]"#)).unwrap()[0].url.clone();
+        assert_eq!(with_url("https://github.com/Alxtoo/toolbelt/releases/tag/v1"), "https://github.com/Alxtoo/toolbelt/releases/tag/v1");
+        for bad in ["http://github.com/x", "https://evil.com/x", "https://github.com.evil.com/x", "https://u:p@github.com/x", "https://github.com:8443/x", "javascript:alert(1)", "/x", ""] {
+            assert_eq!(with_url(bad), "", "{bad}");
+        }
+    }
+
+    #[test]
+    fn rate_limit_says_when() {
+        assert_eq!(limit_msg(Some("120"), None, 0), "GitHub's rate limit is reached. Try again in 2 minutes.");
+        assert_eq!(limit_msg(None, Some("3000"), 3000 - 30 * 60 + 1), "GitHub's rate limit is reached. Try again in 30 minutes.");
+        assert_eq!(limit_msg(None, Some("10"), 50), "GitHub's rate limit is reached. Try again in a minute.");
+        assert_eq!(limit_msg(Some("soon"), None, 0), "GitHub's rate limit is reached. Try again later.");
     }
 
     #[test]

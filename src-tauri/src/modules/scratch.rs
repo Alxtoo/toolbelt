@@ -31,8 +31,10 @@ pub fn setup(app: &AppHandle) {
     migrate(&app.state::<Db>().0.lock().unwrap()).expect("scratch migration");
     let app = app.clone();
     std::thread::spawn(move || {
-        let texts = all_texts(&app.state::<Db>().0.lock().unwrap());
-        match texts {
+        // The database stays locked until the sweep is done: a note saved meanwhile can't reference a file being deleted.
+        let db = app.state::<Db>();
+        let conn = db.0.lock().unwrap();
+        match all_texts(&conn) {
             Ok(t) => {
                 let gone = images::sweep(&images::dir(), t.iter().map(String::as_str), std::time::SystemTime::now());
                 if !gone.is_empty() {
@@ -215,30 +217,36 @@ async fn ask_path(app: &AppHandle, title: &str, filter: &str, ext: &str) -> Opti
     rx.await.ok().flatten().and_then(|p| p.into_path().ok())
 }
 
-fn data_uri(name: &str) -> Option<String> {
-    let ct = images::content_type(name)?;
-    let b = std::fs::read(images::dir().join(name)).ok()?;
-    Some(format!("data:{ct};base64,{}", base64::engine::general_purpose::STANDARD.encode(b)))
+/// Images inlined into one HTML file, in total (an image shown twice counts twice).
+const MAX_INLINE: usize = 50 * 1024 * 1024;
+
+/// HTML with each stored image's `<img src>` as a data URI. Errors on a missing image or past `MAX_INLINE`.
+fn inline_images(html: &str, dir: &std::path::Path) -> Result<String, String> {
+    let mut uris = std::collections::HashMap::new();
+    let mut total = 0;
+    images::rewrite_srcs(html, |name| {
+        if !uris.contains_key(name) {
+            let (ct, b) = images::load(dir, name)?;
+            uris.insert(name.to_string(), format!("data:{ct};base64,{}", base64::engine::general_purpose::STANDARD.encode(b)));
+        }
+        total += uris[name].len();
+        if total > MAX_INLINE {
+            return Err("Too many images for one HTML file (50 MB at most). Export as Markdown instead.".into());
+        }
+        Ok(uris[name].clone())
+    })
 }
 
 /// Markdown file: images are copied to `<name>_files/` beside it and linked relatively. Returns the path, None if cancelled.
+/// An existing different file there is never overwritten, and the document is replaced only once everything is written.
 #[tauri::command]
 pub async fn scratch_export_md(app: AppHandle, title: String, text: String) -> Result<Option<String>, String> {
     let Some(path) = ask_path(&app, &title, "Markdown", "md").await else { return Ok(None) };
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "note".into());
     let folder = format!("{stem}_files");
-    let (md, names) = images::rewrite_md(&text, &folder);
-    if !names.is_empty() {
-        let dest = path.with_file_name(&folder);
-        std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-        for n in &names {
-            let src = images::dir().join(n);
-            if src.exists() {
-                std::fs::copy(&src, dest.join(n)).map_err(|e| format!("{n}: {e}"))?;
-            }
-        }
-    }
-    std::fs::write(&path, md).map_err(|e| e.to_string())?;
+    let dest = path.with_file_name(&folder);
+    let md = images::rewrite_md(&text, &folder, |n| images::copy_into(&images::dir(), n, &dest))?;
+    images::write_atomic(&path, md.as_bytes())?;
     Ok(Some(path.display().to_string()))
 }
 
@@ -246,7 +254,7 @@ pub async fn scratch_export_md(app: AppHandle, title: String, text: String) -> R
 #[tauri::command]
 pub async fn scratch_export_html(app: AppHandle, title: String, html: String) -> Result<Option<String>, String> {
     let Some(path) = ask_path(&app, &title, "Web page", "html").await else { return Ok(None) };
-    std::fs::write(&path, images::rewrite_srcs(&html, data_uri)).map_err(|e| e.to_string())?;
+    images::write_atomic(&path, inline_images(&html, &images::dir())?.as_bytes())?;
     Ok(Some(path.display().to_string()))
 }
 
@@ -269,7 +277,8 @@ fn file_url(p: &std::path::Path) -> String {
 /// "Copy as rich text": HTML (images as file URLs, which Word and Outlook read) plus the Markdown as plain text.
 #[tauri::command]
 pub fn scratch_copy_rich(app: AppHandle, html: String, text: String) -> Result<(), String> {
-    let html = images::rewrite_srcs(&html, |n| Some(file_url(&images::dir().join(n))));
+    let dir = images::dir();
+    let html = images::rewrite_srcs(&html, |n| images::load(&dir, n).map(|_| file_url(&dir.join(n))))?;
     crate::modules::clipboard::copy(&app, crate::modules::clipboard::Captured::Text { text, html: Some(cf_html(&html)) })
 }
 
@@ -342,6 +351,23 @@ mod tests {
         assert_eq!(&s[num("StartFragment")..num("EndFragment")], "<b>é</b>", "offsets count UTF-8 bytes");
         assert!(s[num("StartHTML")..].starts_with("<html>"));
         assert_eq!(num("EndHTML"), s.len());
+    }
+
+    #[test]
+    fn html_export_inlines_with_a_cap() {
+        let d = std::env::temp_dir().join(format!("tb-inline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.resize(1 << 20, 0); // 1 MB: a few dozen copies reach the cap
+        let name = images::save(&d, &png).unwrap();
+        let img = format!("<img src=\"{}{name}\">", images::URL_BASE);
+        let out = inline_images(&format!("<p>{img}</p>"), &d).unwrap();
+        assert_eq!(out, format!("<p><img src=\"data:image/png;base64,{}\"></p>", base64::engine::general_purpose::STANDARD.encode(&png)));
+        let uri_len = out.len() - "<p><img src=\"\"></p>".len();
+        assert!(inline_images(&img.repeat(MAX_INLINE / uri_len + 1), &d).unwrap_err().contains("50 MB"), "repeats count");
+        let missing = format!("<img src=\"{}{}.png\">", images::URL_BASE, "a".repeat(64));
+        assert!(inline_images(&missing, &d).unwrap_err().contains("missing"));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

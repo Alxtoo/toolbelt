@@ -149,6 +149,7 @@
   async function copyEntry(h: Entry) {
     try {
       await navigator.clipboard.writeText(h.copy);
+      if (draft?.id === h.id) draft = { ...draft, created: false }; // copied: kept for good, never replaced as a draft
       await invoke('convert_record', { expr: h.expr, result: h.result, copy: h.copy, replace: null }); // re-run: to the top
       await loadHistory();
     } catch (err) {

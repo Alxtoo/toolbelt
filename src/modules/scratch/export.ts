@@ -29,6 +29,6 @@ export function print(title: string, md: string) {
     w.focus();
     w.print();
   };
-  f.srcdoc = htmlDocument(title, body(md));
+  f.srcdoc = htmlDocument(title, body(md), 'http://tbimg.localhost');
   document.body.append(f);
 }

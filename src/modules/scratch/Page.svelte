@@ -92,12 +92,13 @@
   type Kind = 'rich' | 'md' | 'html' | 'pdf';
   async function exportAs(kind: Kind) {
     menu = false;
-    const title = open === null ? 'Scratchpad' : (current?.title ?? 'Note');
+    // Title and text together, before any await: switching notes meanwhile must not mix them.
+    const [title, md] = [open === null ? 'Scratchpad' : (current?.title ?? 'Note'), text];
     try {
       const ex = await import('./export');
-      if (kind === 'rich') return (await ex.copyRich(text), flash('Copied as rich text'));
-      if (kind === 'pdf') return ex.print(title, text);
-      const path = await (kind === 'md' ? ex.saveMarkdown : ex.saveHtml)(title, text);
+      if (kind === 'rich') return (await ex.copyRich(md), flash('Copied as rich text'));
+      if (kind === 'pdf') return ex.print(title, md);
+      const path = await (kind === 'md' ? ex.saveMarkdown : ex.saveHtml)(title, md);
       if (path) flash(`Saved ${path}`);
     } catch (err) {
       fail(err);

@@ -116,7 +116,8 @@
               <!-- Sanitized in renderMarkdown (src/lib/markdown.ts). -->
               {@html renderMarkdown(r.body)}
             </div>
-            <a class="gh" href={r.url}><Icon name="open" /> View on GitHub</a>
+            <!-- Rust keeps only https://github.com/ links here (empty otherwise). -->
+            {#if r.url}<a class="gh" href={r.url}><Icon name="open" /> View on GitHub</a>{/if}
           </details>
         {/each}
       </div>

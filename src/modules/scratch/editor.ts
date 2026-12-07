@@ -27,9 +27,11 @@ const math: MarkdownConfig = {
       name: 'InlineMath',
       parse(cx, next, pos) {
         if (next !== 36 || cx.char(pos + 1) === 36) return -1;
-        const end = closeDollar(cx.slice(pos, cx.end), 1);
-        if (end < 0) return -1;
-        return cx.addElement(cx.elt('InlineMath', pos, pos + end + 1, [cx.elt('MathMark', pos, pos + 1), cx.elt('MathMark', pos + end, pos + end + 1)]));
+        // The block's whole text, not a slice: slicing per `$` would be quadratic on a line of prices.
+        const close = closeDollar(cx.text, pos - cx.offset + 1, cx.end - cx.offset);
+        if (close < 0) return -1;
+        const end = close + cx.offset;
+        return cx.addElement(cx.elt('InlineMath', pos, end + 1, [cx.elt('MathMark', pos, pos + 1), cx.elt('MathMark', end, end + 1)]));
       },
     },
   ],

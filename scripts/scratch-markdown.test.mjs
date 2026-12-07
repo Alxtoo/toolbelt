@@ -22,6 +22,8 @@ test('images: only stored names display, with Obsidian width', () => {
   assert.match(render(`![a "q"](${H}.webp)`), /alt="a &quot;q&quot;"/);
   assert.equal(render('![x](https://e.com/a.png)').trim(), '<p><a href="https://e.com/a.png">x</a></p>', 'no network images');
   assert.ok(!/<img/.test(render(`![x](../${H}.png) ![y](${H}.svg) ![z](data:image/png;base64,AAAA)`)));
+  // Only literal names: the startup sweep keeps images by the literal hash, so an entity-encoded name must not display.
+  assert.ok(!/<img/.test(render(`![x](&#48;${H.slice(1)}.png)`)), 'entity-encoded name');
   assert.deepEqual(splitAlt('a|b|120'), { alt: 'a|b', width: 120 });
   assert.deepEqual(splitAlt('no width'), { alt: 'no width' });
 });
@@ -38,6 +40,17 @@ test('math', () => {
   assert.equal(closeDollar('$ a$', 1), -1, 'space after the opener');
   assert.equal(closeDollar('$a\nb$', 1), -1, 'one line');
   assert.equal(closeDollar('$a\\$b$', 1), 5);
+  assert.equal(closeDollar('x $a$ $b$', 3), 4, 'still finds closers after the miss cache was filled');
+});
+
+test('a long line of prices stays linear', () => {
+  const t0 = performance.now();
+  const line = '$5 '.repeat(7000); // ~20k chars
+  assert.ok(!render(line).includes('<math'));
+  const long = '$5 '.repeat(100_000); // quadratic would be ~10^10 steps
+  for (let i = 0; i < long.length; i += 3) assert.equal(closeDollar(long, i + 1), -1);
+  assert.match(render(`${long}\n$x$`).slice(-300), /<math/, 'math on the next line still renders');
+  assert.ok(performance.now() - t0 < 3000, `${performance.now() - t0} ms`);
 });
 
 test('task lists, tables, line breaks', () => {
@@ -52,5 +65,6 @@ test('task lists, tables, line breaks', () => {
 test('exported document', () => {
   const d = htmlDocument('<T>', '<p>x</p>');
   assert.match(d, /<title>&lt;T&gt;<\/title>/);
-  assert.match(d, /Content-Security-Policy" content="default-src 'none'/);
+  assert.match(d, /Content-Security-Policy" content="default-src 'none'; img-src data:; style/, 'images only from data: URIs');
+  assert.match(htmlDocument('T', '', 'http://tbimg.localhost'), /img-src http:\/\/tbimg\.localhost;/);
 });

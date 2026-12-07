@@ -19,20 +19,26 @@ export function splitAlt(raw: string): { alt: string; width?: number } {
 
 const space = (c: number) => c === 32 || c === 9 || c === 10 || c === 13;
 
+// The last scan that found no closer: s[from..end) has none, and whether a `$` closes doesn't depend on which opener
+// started the scan, so a later opener inside that range fails at once. A line of prices is one pass, not one per `$`.
+let miss = { s: '', max: -1, from: 0, end: -1 };
+
 /** Inline math `$…$` (pandoc rules): `s[from - 1]` is the opening `$`. Returns the closing `$`'s index, or -1.
- *  No space after the opener or before the closer, no digit right after the closer ($5 and $10 stay text), one line. */
+ *  No space after the opener or before the closer, no digit right after the closer ($5 and $10 stay text), one line.
+ *  Pass the whole text with `from`/`max` (not a slice) so repeated calls on one line stay linear. */
 export function closeDollar(s: string, from: number, max = s.length): number {
   if (from >= max || space(s.charCodeAt(from)) || s.charCodeAt(from) === 36) return -1;
+  if (s === miss.s && max === miss.max && from >= miss.from && from <= miss.end) return -1;
   for (let i = from; i < max; i++) {
     const c = s.charCodeAt(i);
     if (c === 92) i++; // backslash: skip the escaped char
-    else if (c === 10) return -1;
+    else if (c === 10) return ((miss = { s, max, from, end: i }), -1);
     else if (c === 36 && !space(s.charCodeAt(i - 1))) {
       const n = s.charCodeAt(i + 1);
       if (!(n >= 48 && n <= 57)) return i;
     }
   }
-  return -1;
+  return ((miss = { s, max, from, end: max }), -1);
 }
 
 /** A line (from its first non-space char) opening block math. One-line `$$x$$` closes itself. */
@@ -118,7 +124,7 @@ md.core.ruler.push('tasks', (state) => {
   }
 });
 
-type Env = { math: MathMode };
+type Env = { math: MathMode; src: string };
 const r = md.renderer.rules;
 r.task = (t, i) => `<input type="checkbox" disabled${t[i].meta?.checked ? ' checked' : ''}> `;
 r.math_inline = (t, i, _o, env) =>
@@ -131,14 +137,15 @@ r.image = (tokens, i, opts, env, self) => {
   const t = tokens[i];
   const src = String(t.attrGet('src') ?? '');
   const { alt, width } = splitAlt(self.renderInlineAsText(t.children ?? [], opts, env));
-  const url = imageUrl(src);
-  // Only stored images display: no network loads, no base64 blobs. Web images become a link.
+  // Only stored images display: no network loads, no base64 blobs. Web images become a link. The name must appear
+  // literally in the note (not via entities or escapes), as the startup image sweep only looks for literal hashes.
+  const url = (env as Env).src.includes(src) ? imageUrl(src) : null;
   if (!url) return `<a href="${escapeHtml(src)}">${escapeHtml(alt || src)}</a>`;
   return `<img src="${url}" alt="${escapeHtml(alt)}"${width ? ` width="${width}"` : ''}>`;
 };
 
 /** Markdown -> HTML fragment (the caller sanitizes with DOMPurify before it reaches a DOM). */
-export const render = (src: string, math: MathMode = 'mathml'): string => md.render(src, { math } satisfies Env);
+export const render = (src: string, math: MathMode = 'mathml'): string => md.render(src, { math, src } satisfies Env);
 
 const DOC_CSS = `
 body { font: 15px/1.6 'Segoe UI', system-ui, sans-serif; color: #1d1f23; max-width: 46em; margin: 2em auto; padding: 0 1.2em; }
@@ -158,11 +165,12 @@ a { color: #1a5fd0; }
 @media print { body { margin: 0; max-width: none; } a { color: inherit; } pre, blockquote, img, table { break-inside: avoid; } }
 `;
 
-/** A standalone document: its own CSP (no scripts, no network but images), readable offline. */
-export function htmlDocument(title: string, body: string): string {
+/** A standalone document: its own CSP (no scripts, no network), readable offline. Images only from `img`: `data:` for the
+ *  HTML file (Rust inlines them), the image scheme for printing in the app. */
+export function htmlDocument(title: string, body: string, img: 'data:' | 'http://tbimg.localhost' = 'data:'): string {
   return `<!doctype html>
 <html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https: http:; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${img}; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <style>${DOC_CSS}</style>
