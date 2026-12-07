@@ -48,7 +48,7 @@ fn toast(app: &AppHandle, title: &str, body: &str) {
         xml_escape(body)
     );
     if let Err(e) = show_toast(app, &xml, None) {
-        eprintln!("ocr toast: {e}");
+        crate::logln!("ocr toast: {e}");
     }
 }
 
@@ -62,7 +62,7 @@ fn done(app: &AppHandle, p: Picked) {
             Err(e) => toast(app, "Couldn't copy the text", &e),
         },
         Err(e) => {
-            eprintln!("ocr: {e}");
+            crate::logln!("ocr: {e}");
             toast(app, "Text recognition failed", &e.message());
         }
     }

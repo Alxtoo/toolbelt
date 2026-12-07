@@ -1,10 +1,15 @@
 //! Clipboard history (M1): capture via WM_CLIPBOARDUPDATE, store in SQLite, paste back.
 
+mod crypt;
 mod win;
 
+pub use crypt::Keys;
+#[cfg(test)]
+pub(crate) use crypt::test_keys;
 pub use win::{clear_if_ours, resume_private, shutdown_private, write, write_private, PrivateWrite};
 
-use crate::{AppState, Db};
+use crate::{logln, AppState, Db};
+use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -34,66 +39,146 @@ pub struct Collection {
     count: i64,
 }
 
+/// Shown instead of an item that can't be decrypted (another Windows account or PC, or damaged data). Never deleted
+/// for that: it stays until the user deletes it or the history limit prunes it like any other item.
+pub const UNREADABLE: &str = "Unreadable item: encrypted by another Windows account or PC, or damaged";
+const UNREADABLE_ERR: &str = "This item can't be decrypted on this Windows account";
+
+/// Row format (`clips.v`): 0 = plaintext (before 0.6), 1 = text/html/data sealed by `Keys` (CB-5). Any other value
+/// (a newer format) reads as unreadable, never as plaintext.
+const V_SEALED: i64 = 1;
+
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "PRAGMA foreign_keys = ON;
-         CREATE TABLE IF NOT EXISTS clips(
-            id INTEGER PRIMARY KEY,
-            kind TEXT NOT NULL,          -- text | html | files | image
-            text TEXT NOT NULL,          -- plain text / newline-joined paths / image label
-            html TEXT,
-            data BLOB,                   -- PNG for images
-            pinned INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL  -- unix ms
-         );
-         CREATE INDEX IF NOT EXISTS clips_created ON clips(created_at);
-         CREATE TABLE IF NOT EXISTS collections(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
-         CREATE TABLE IF NOT EXISTS collection_items(
-            collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-            clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
-            PRIMARY KEY(collection_id, clip_id)
-         );",
-    )
+        &format!(
+            "PRAGMA foreign_keys = ON;
+             {CLIPS}
+             CREATE INDEX IF NOT EXISTS clips_created ON clips(created_at);
+             CREATE TABLE IF NOT EXISTS collections(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS collection_items(
+                collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+                clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
+                PRIMARY KEY(collection_id, clip_id)
+             );"
+        ),
+    )?;
+    // 0.6 (CB-5): row format and keyed content hash. Existing rows are plaintext (v = 0) until encrypt_legacy.
+    let has = |col: &str| conn.query_row("SELECT count(*) FROM pragma_table_info('clips') WHERE name = ?1", [col], |r| r.get::<_, i64>(0)).map(|n| n > 0);
+    if !has("v")? {
+        conn.execute_batch("ALTER TABLE clips ADD COLUMN v INTEGER NOT NULL DEFAULT 0")?;
+    }
+    if !has("mac")? {
+        conn.execute_batch("ALTER TABLE clips ADD COLUMN mac BLOB")?;
+    }
+    autoincrement(conn)?;
+    crypt::migrate(conn)
 }
 
-fn now_ms() -> i64 {
+const CLIPS: &str = "CREATE TABLE IF NOT EXISTS clips(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, -- never reused (L2): a stale selection can't act on a newer clip
+    kind TEXT NOT NULL,          -- text | html | files | image
+    text TEXT NOT NULL,          -- plain text / newline-joined paths / image label (v = 1: sealed BLOB)
+    html TEXT,                   -- (v = 1: sealed BLOB)
+    data BLOB,                   -- PNG for images (v = 1: sealed)
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL, -- unix ms
+    v INTEGER NOT NULL DEFAULT 0, -- row format, see V_SEALED
+    mac BLOB                     -- keyed hash of the content (dedupe)
+);";
+
+/// L2: rebuilds a pre-0.6 `clips` table (plain INTEGER PRIMARY KEY, which reuses the highest deleted id) with
+/// AUTOINCREMENT, in one transaction (SQLite's documented table-rebuild steps; ids and collections are kept).
+fn autoincrement(conn: &Connection) -> rusqlite::Result<()> {
+    let sql: String = conn.query_row("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'clips'", [], |r| r.get(0))?;
+    if sql.to_ascii_uppercase().contains("AUTOINCREMENT") {
+        return Ok(());
+    }
+    conn.execute_batch("PRAGMA foreign_keys = OFF")?; // no-op inside a transaction, so set before it
+    let r = (|| {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(&format!(
+            "{}
+             INSERT INTO clips_new(id, kind, text, html, data, pinned, created_at, v, mac)
+               SELECT id, kind, text, html, data, pinned, created_at, v, mac FROM clips;
+             DROP TABLE clips;
+             ALTER TABLE clips_new RENAME TO clips;
+             CREATE INDEX IF NOT EXISTS clips_created ON clips(created_at);",
+            CLIPS.replace("clips(", "clips_new(")
+        ))?;
+        tx.commit()
+    })();
+    conn.execute_batch("PRAGMA foreign_keys = ON")?;
+    r
+}
+
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
 }
 
-/// Inserts a capture, collapsing it into the newest row if identical (timestamp bump),
-/// then prunes unpinned, uncollected rows beyond `limit`.
-pub fn store(conn: &Connection, c: &Captured, limit: u32, now: i64) -> rusqlite::Result<i64> {
-    let (kind, text, html, data): (&str, String, Option<&str>, Option<&[u8]>) = match c {
+/// A stored field as plaintext bytes: Ok(None) for NULL, Err if it can't be read (wrong key, tampered, unknown format).
+fn field(keys: &Keys, v: i64, name: &str, val: ValueRef) -> Result<Option<Vec<u8>>, ()> {
+    match (v, val) {
+        (_, ValueRef::Null) => Ok(None),
+        (0, ValueRef::Text(b) | ValueRef::Blob(b)) => Ok(Some(b.to_vec())),
+        (V_SEALED, ValueRef::Blob(b)) => keys.open(name, b).map(Some).ok_or(()),
+        _ => Err(()),
+    }
+}
+
+fn field_str(keys: &Keys, v: i64, name: &str, val: ValueRef) -> Result<Option<String>, ()> {
+    field(keys, v, name, val)?.map(|b| String::from_utf8(b).map_err(|_| ())).transpose()
+}
+
+/// A capture's kind and fields, as stored.
+fn parts(c: &Captured) -> (&'static str, String, Option<&str>, Option<&[u8]>) {
+    match c {
         Captured::Text { text, html: Some(h) } => ("html", text.clone(), Some(h.as_str()), None),
         Captured::Text { text, html: None } => ("text", text.clone(), None, None),
         Captured::Files(f) => ("files", f.join("\n"), None, None),
         Captured::Image { png, w, h } => ("image", format!("Image {w}×{h}"), None, Some(png.as_slice())),
-    };
+    }
+}
+
+fn mac(keys: &Keys, kind: &str, text: &str, html: Option<&str>, data: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    keys.mac(&[Some(kind.as_bytes()), Some(text.as_bytes()), html.map(str::as_bytes), data])
+}
+
+/// Inserts a capture (sealed), collapsing it into the newest row if identical (same keyed hash: timestamp bump),
+/// then prunes unpinned, uncollected rows beyond `limit`. Nothing is stored if it can't be encrypted.
+pub fn store(conn: &Connection, keys: &Keys, c: &Captured, limit: u32, now: i64) -> Result<i64, String> {
+    let (kind, text, html, data) = parts(c);
+    let mac = mac(keys, kind, &text, html, data)?;
+    let e = |e: rusqlite::Error| e.to_string();
     let dup: Option<i64> = conn
         .query_row(
             "SELECT id FROM clips WHERE id = (SELECT id FROM clips ORDER BY created_at DESC, id DESC LIMIT 1)
-               AND kind = ?1 AND text = ?2 AND html IS ?3 AND data IS ?4",
-            params![kind, text, html, data],
+               AND kind = ?1 AND mac = ?2",
+            params![kind, mac],
             |r| r.get(0),
         )
-        .optional()?;
+        .optional()
+        .map_err(e)?;
     let id = match dup {
         Some(id) => {
-            conn.execute("UPDATE clips SET created_at = ?1 WHERE id = ?2", params![now, id])?;
+            conn.execute("UPDATE clips SET created_at = ?1 WHERE id = ?2", params![now, id]).map_err(e)?;
             id
         }
         None => {
+            let text = keys.seal("text", text.as_bytes())?;
+            let html = html.map(|h| keys.seal("html", h.as_bytes())).transpose()?;
+            let data = data.map(|d| keys.seal("data", d)).transpose()?;
             conn.execute(
-                "INSERT INTO clips(kind, text, html, data, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![kind, text, html, data, now],
-            )?;
+                "INSERT INTO clips(kind, v, text, html, data, mac, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![kind, V_SEALED, text, html, data, mac, now],
+            )
+            .map_err(e)?;
             conn.last_insert_rowid()
         }
     };
-    prune(conn, limit)?;
+    prune(conn, limit).map_err(e)?;
     Ok(id)
 }
 
@@ -106,64 +191,179 @@ fn prune(conn: &Connection, limit: u32) -> rusqlite::Result<usize> {
     )
 }
 
-/// `filter`: "recent" | "pinned" | "collection:<id>".
-fn list(conn: &Connection, query: &str, filter: &str) -> rusqlite::Result<Vec<Clip>> {
-    let coll: i64 = filter.strip_prefix("collection:").and_then(|s| s.parse().ok()).unwrap_or(-1);
-    let mut stmt = conn.prepare(
-        "SELECT c.id, c.kind, substr(c.text, 1, 400), c.pinned, c.created_at,
-                (SELECT group_concat(collection_id) FROM collection_items WHERE clip_id = c.id)
-         FROM clips c
-         WHERE (?1 = '' OR instr(lower(c.text), lower(?1)) > 0)
-           AND (?2 != 'pinned' OR c.pinned = 1)
-           AND (?3 < 0 OR c.id IN (SELECT clip_id FROM collection_items WHERE collection_id = ?3))
-         ORDER BY c.created_at DESC, c.id DESC",
-    )?;
-    let rows = stmt.query_map(params![query, filter, coll], |r| {
-        let colls: Option<String> = r.get(5)?;
-        Ok(Clip {
-            id: r.get(0)?,
-            kind: r.get(1)?,
-            text: r.get(2)?,
-            pinned: r.get(3)?,
-            created_at: r.get(4)?,
-            collections: colls
-                .map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect())
-                .unwrap_or_default(),
-        })
-    })?;
-    rows.collect()
+/// Encrypts the plaintext rows left by 0.5 and earlier (v = 0) in one transaction: an interruption leaves them all as
+/// they were. A row that can't be read as plaintext is left alone (shown as unreadable). Returns (sealed, skipped).
+pub fn encrypt_legacy(conn: &Connection, keys: &Keys) -> Result<(usize, usize), String> {
+    encrypt_legacy_until(conn, keys, usize::MAX)
 }
 
-fn load(conn: &Connection, id: i64) -> rusqlite::Result<Captured> {
-    conn.query_row("SELECT kind, text, html, data FROM clips WHERE id = ?1", [id], |r| {
-        let kind: String = r.get(0)?;
-        let text: String = r.get(1)?;
-        Ok(match kind.as_str() {
-            "files" => Captured::Files(text.lines().map(String::from).collect()),
-            "image" => Captured::Image { png: r.get::<_, Vec<u8>>(3)?, w: 0, h: 0 },
-            _ => Captured::Text { text, html: r.get(2)? },
-        })
+/// `crash_after`: tests simulate an interruption after that many rows.
+fn encrypt_legacy_until(conn: &Connection, keys: &Keys, crash_after: usize) -> Result<(usize, usize), String> {
+    let e = |e: rusqlite::Error| e.to_string();
+    let tx = conn.unchecked_transaction().map_err(e)?;
+    let ids: Vec<i64> = {
+        let mut st = tx.prepare("SELECT id FROM clips WHERE v = 0").map_err(e)?;
+        let r = st.query_map([], |r| r.get(0)).map_err(e)?;
+        r.collect::<Result<_, _>>().map_err(e)?
+    };
+    let (mut sealed, mut skipped) = (0, 0);
+    for (i, id) in ids.into_iter().enumerate() {
+        if i == crash_after {
+            return Err("simulated interruption".into()); // the transaction rolls back on drop
+        }
+        // One row at a time: images can be large.
+        let row = tx
+            .query_row("SELECT kind, text, html, data FROM clips WHERE id = ?1", [id], |r| {
+                let plain = (|| {
+                    let text = match r.get_ref(1)? {
+                        ValueRef::Text(b) => String::from_utf8(b.to_vec()).ok(),
+                        _ => None,
+                    };
+                    let html = match r.get_ref(2)? {
+                        ValueRef::Null => Some(None),
+                        ValueRef::Text(b) => String::from_utf8(b.to_vec()).ok().map(Some),
+                        _ => None,
+                    };
+                    let data = match r.get_ref(3)? {
+                        ValueRef::Null => Some(None),
+                        ValueRef::Blob(b) => Some(Some(b.to_vec())),
+                        _ => None,
+                    };
+                    Ok::<_, rusqlite::Error>(text.zip(html).zip(data))
+                })()?;
+                Ok((r.get::<_, String>(0)?, plain))
+            })
+            .map_err(e)?;
+        let (kind, Some(((text, html), data))) = row else {
+            skipped += 1;
+            continue;
+        };
+        let m = mac(keys, &kind, &text, html.as_deref(), data.as_deref())?;
+        let text = keys.seal("text", text.as_bytes())?;
+        let html = html.map(|h| keys.seal("html", h.as_bytes())).transpose()?;
+        let data = data.map(|d| keys.seal("data", &d)).transpose()?;
+        tx.execute(
+            "UPDATE clips SET v = ?1, text = ?2, html = ?3, data = ?4, mac = ?5 WHERE id = ?6 AND v = 0",
+            params![V_SEALED, text, html, data, m, id],
+        )
+        .map_err(e)?;
+        sealed += 1;
+    }
+    tx.commit().map_err(e)?;
+    Ok((sealed, skipped))
+}
+
+/// `filter`: "recent" | "pinned" | "collection:<id>". The search (substring, case-insensitive) runs here over the
+/// decrypted text: the database only holds ciphertext. Unreadable items match no search.
+fn list(conn: &Connection, keys: &Keys, query: &str, filter: &str) -> rusqlite::Result<Vec<Clip>> {
+    let coll: i64 = filter.strip_prefix("collection:").and_then(|s| s.parse().ok()).unwrap_or(-1);
+    let q = query.to_lowercase();
+    let mut stmt = conn.prepare(
+        "SELECT c.id, c.kind, c.v, c.text, c.pinned, c.created_at,
+                (SELECT group_concat(collection_id) FROM collection_items WHERE clip_id = c.id)
+         FROM clips c
+         WHERE (?1 != 'pinned' OR c.pinned = 1)
+           AND (?2 < 0 OR c.id IN (SELECT clip_id FROM collection_items WHERE collection_id = ?2))
+         ORDER BY c.created_at DESC, c.id DESC",
+    )?;
+    let mut rows = stmt.query(params![filter, coll])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        let text = field_str(keys, r.get(2)?, "text", r.get_ref(3)?).ok().flatten();
+        match &text {
+            Some(t) if !q.is_empty() && !t.to_lowercase().contains(&q) => continue,
+            None if !q.is_empty() => continue,
+            _ => {}
+        }
+        let colls: Option<String> = r.get(6)?;
+        out.push(Clip {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            text: text.map(|t| t.chars().take(400).collect()).unwrap_or_else(|| UNREADABLE.into()),
+            pinned: r.get(4)?,
+            created_at: r.get(5)?,
+            collections: colls.map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default(),
+        });
+    }
+    Ok(out)
+}
+
+/// A row's kind, pin, time and plaintext (`with_data`: the image bytes too). Err(()) inside: unreadable.
+pub struct Row {
+    pub kind: String,
+    pub pinned: bool,
+    pub created_at: i64,
+    pub plain: Result<(String, Option<String>, Option<Vec<u8>>), ()>,
+}
+
+pub fn read(conn: &Connection, keys: &Keys, id: i64, with_data: bool) -> rusqlite::Result<Row> {
+    conn.query_row(
+        "SELECT kind, pinned, created_at, v, text, html, CASE WHEN ?2 THEN data END FROM clips WHERE id = ?1",
+        params![id, with_data],
+        |r| {
+            let v: i64 = r.get(3)?;
+            let (t, h, d) = (r.get_ref(4)?, r.get_ref(5)?, r.get_ref(6)?);
+            let plain = (|| -> Result<_, ()> {
+                Ok((field_str(keys, v, "text", t)?.ok_or(())?, field_str(keys, v, "html", h)?, field(keys, v, "data", d)?))
+            })();
+            Ok(Row { kind: r.get(0)?, pinned: r.get(1)?, created_at: r.get(2)?, plain })
+        },
+    )
+}
+
+/// Every clip id, newest first (for the export).
+pub fn ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
+    let mut st = conn.prepare("SELECT id FROM clips ORDER BY created_at DESC, id DESC")?;
+    let r = st.query_map([], |r| r.get(0))?;
+    r.collect()
+}
+
+fn load(conn: &Connection, keys: &Keys, id: i64) -> Result<Captured, String> {
+    let row = read(conn, keys, id, true).map_err(e)?;
+    let (text, html, data) = row.plain.map_err(|_| UNREADABLE_ERR.to_string())?;
+    Ok(match row.kind.as_str() {
+        "files" => Captured::Files(text.lines().map(String::from).collect()),
+        "image" => Captured::Image { png: data.ok_or(UNREADABLE_ERR)?, w: 0, h: 0 },
+        _ => Captured::Text { text, html },
     })
 }
 
 // ---------- background task ----------
 
 pub fn setup(app: &AppHandle) {
-    {
+    let keys = {
         let db = app.state::<Db>();
-        migrate(&db.0.lock().unwrap()).expect("clipboard migration");
-    }
+        let conn = db.0.lock().unwrap();
+        migrate(&conn).expect("clipboard migration");
+        let keys = Keys::load(&conn, &crypt::protect, &crypt::unprotect).unwrap_or_else(|err| {
+            logln!("clipboard: encryption unavailable, new items aren't saved: {err}");
+            Keys::none()
+        });
+        let legacy: i64 = conn.query_row("SELECT count(*) FROM clips WHERE v = 0", [], |r| r.get(0)).unwrap_or(0);
+        // In place only once this start's backup is safe (BK-1): the backup still has the plaintext rows.
+        let backed_up = app.try_state::<crate::backup::Startup>().is_some_and(|s| s.0.ok());
+        if legacy > 0 && keys.ready() && backed_up {
+            match encrypt_legacy(&conn, &keys) {
+                Ok((n, skipped)) => logln!("clipboard: encrypted {n} item(s) from before 0.6, {skipped} unreadable left as they are"),
+                Err(err) => logln!("clipboard: encrypting old items failed, will retry next start: {err}"),
+            }
+        } else if legacy > 0 {
+            logln!("clipboard: {legacy} item(s) from before 0.6 stay unencrypted until a start with a good backup and a key");
+        }
+        keys
+    };
+    app.manage(keys);
     let listen = app.state::<AppState>().config.lock().unwrap().enabled("clipboard");
     let app = app.clone();
     // The window is created even when capture is off: it owns private writes (mail codes, MC-5).
     win::start_listener(listen, move |cap| {
         let limit = app.state::<AppState>().config.lock().unwrap().history_limit;
-        let r = store(&app.state::<Db>().0.lock().unwrap(), &cap, limit, now_ms());
+        let r = store(&app.state::<Db>().0.lock().unwrap(), &app.state::<Keys>(), &cap, limit, now_ms());
         match r {
             Ok(_) => {
                 let _ = app.emit("clips-changed", ());
             }
-            Err(e) => eprintln!("clipboard store failed: {e}"),
+            Err(err) => logln!("clipboard store failed: {err}"),
         }
     });
 }
@@ -183,7 +383,7 @@ pub fn copy(app: &AppHandle, cap: Captured) -> Result<(), String> {
         (c.enabled("clipboard"), c.history_limit)
     };
     if on {
-        store(&app.state::<Db>().0.lock().unwrap(), &cap, limit, now_ms()).map_err(e)?;
+        store(&app.state::<Db>().0.lock().unwrap(), &app.state::<Keys>(), &cap, limit, now_ms())?;
         let _ = app.emit("clips-changed", ());
     }
     Ok(())
@@ -197,25 +397,25 @@ fn e<E: ToString>(err: E) -> String {
 }
 
 #[tauri::command]
-pub fn clip_list(db: State<Db>, query: String, filter: String) -> R<Vec<Clip>> {
-    list(&db.0.lock().unwrap(), &query, &filter).map_err(e)
+pub fn clip_list(db: State<Db>, keys: State<Keys>, query: String, filter: String) -> R<Vec<Clip>> {
+    list(&db.0.lock().unwrap(), &keys, &query, &filter).map_err(e)
 }
 
 /// Full text (the list truncates it) and HTML source, for the preview pane.
 #[tauri::command]
-pub fn clip_detail(db: State<Db>, id: i64) -> R<(String, Option<String>)> {
-    db.0.lock().unwrap().query_row("SELECT text, html FROM clips WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)
+pub fn clip_detail(db: State<Db>, keys: State<Keys>, id: i64) -> R<(String, Option<String>)> {
+    let row = read(&db.0.lock().unwrap(), &keys, id, false).map_err(e)?;
+    Ok(row.plain.map(|(t, h, _)| (t, h)).unwrap_or_else(|_| (UNREADABLE.into(), None)))
 }
 
 /// PNG bytes, returned raw (ArrayBuffer on the JS side).
 #[tauri::command]
-pub fn clip_image(db: State<Db>, id: i64) -> R<tauri::ipc::Response> {
-    let png: Vec<u8> = db
-        .0
-        .lock()
-        .unwrap()
-        .query_row("SELECT data FROM clips WHERE id = ?1 AND kind = 'image'", [id], |r| r.get(0))
-        .map_err(e)?;
+pub fn clip_image(db: State<Db>, keys: State<Keys>, id: i64) -> R<tauri::ipc::Response> {
+    let row = read(&db.0.lock().unwrap(), &keys, id, true).map_err(e)?;
+    if row.kind != "image" {
+        return Err("Not an image".into());
+    }
+    let png = row.plain.ok().and_then(|p| p.2).ok_or(UNREADABLE_ERR)?;
     Ok(tauri::ipc::Response::new(png))
 }
 
@@ -233,22 +433,47 @@ pub fn clip_pin(app: AppHandle, db: State<Db>, id: i64, pinned: bool) -> R<()> {
 
 /// Main window: put the item on the clipboard only.
 #[tauri::command]
-pub fn clip_copy(db: State<Db>, id: i64) -> R<()> {
-    let cap = load(&db.0.lock().unwrap(), id).map_err(e)?;
+pub fn clip_copy(db: State<Db>, keys: State<Keys>, id: i64) -> R<()> {
+    let cap = load(&db.0.lock().unwrap(), &keys, id)?;
     win::write(&cap)
 }
 
 /// Flyout: put the item on the clipboard, hide the flyout, refocus the previous window, Ctrl+V.
+/// H2: Ctrl+V only once that window is in the foreground again and the clipboard still holds this item (checked
+/// right before sending); otherwise nothing is sent, a toast says why, and the item stays on the clipboard.
 #[tauri::command]
 pub async fn clip_paste(app: AppHandle, id: i64) -> R<()> {
-    let cap = load(&app.state::<Db>().0.lock().unwrap(), id).map_err(e)?;
+    let cap = load(&app.state::<Db>().0.lock().unwrap(), &app.state::<Keys>(), id)?;
     win::write(&cap)?;
+    let ours = win::our_sequence();
     crate::hide_flyout_now(&app);
-    let prev = app.state::<AppState>().prev_foreground.load(std::sync::atomic::Ordering::SeqCst);
-    if prev != 0 {
-        win::focus(prev);
-        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-        win::send_ctrl_v();
+    let target = app.state::<AppState>().prev_foreground.load(std::sync::atomic::Ordering::SeqCst);
+    if target != 0 {
+        win::focus(target);
+        for _ in 0..30 {
+            if win::foreground() == target {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await; // let the target settle its focus
+    }
+    match win::paste_guard(target, win::foreground(), ours, win::sequence()) {
+        Ok(()) => win::send_ctrl_v(),
+        Err(why) => {
+            logln!("clipboard: paste not sent ({why:?})");
+            let body = match why {
+                win::PasteBlock::NoTarget => "No window to paste into.",
+                win::PasteBlock::NotFocused => "Couldn't switch back to the window.",
+                win::PasteBlock::ClipboardChanged => "The clipboard changed in the meantime.",
+            };
+            let xml = format!(
+                r#"<toast><visual><binding template="ToastGeneric"><text>Not pasted</text><text>{body} The item is on the clipboard: press Ctrl+V.</text></binding></visual><audio silent="true"/></toast>"#
+            );
+            if let Err(e) = super::timers::show_toast(&app, &xml, None) {
+                logln!("clipboard: paste toast failed: {e}");
+            }
+        }
     }
     Ok(())
 }
@@ -311,10 +536,11 @@ mod tests {
     use super::*;
     use win::excluded_from_history;
 
-    fn db() -> Connection {
+    fn db() -> (Connection, Keys) {
         let c = Connection::open_in_memory().unwrap();
         migrate(&c).unwrap();
-        c
+        let k = crypt::test_keys(&c);
+        (c, k)
     }
     fn text(s: &str) -> Captured {
         Captured::Text { text: s.into(), html: None }
@@ -325,7 +551,8 @@ mod tests {
 
     #[test]
     fn consecutive_duplicates_collapse() {
-        let c = db();
+        let (c, k) = db();
+        let store = |c: &Connection, cap: &Captured, limit, now| store(c, &k, cap, limit, now);
         let a = store(&c, &text("a"), 10, 1).unwrap();
         assert_eq!(store(&c, &text("a"), 10, 2).unwrap(), a);
         assert_eq!(count(&c), 1);
@@ -341,7 +568,9 @@ mod tests {
 
     #[test]
     fn prune_keeps_pinned_and_collected() {
-        let c = db();
+        let (c, k) = db();
+        let store = |c: &Connection, cap: &Captured, limit, now| store(c, &k, cap, limit, now);
+        let list = |c: &Connection, q: &str, f: &str| list(c, &k, q, f);
         let old_pinned = store(&c, &text("p"), 100, 1).unwrap();
         let old_coll = store(&c, &text("c"), 100, 2).unwrap();
         c.execute("UPDATE clips SET pinned = 1 WHERE id = ?1", [old_pinned]).unwrap();
@@ -380,7 +609,7 @@ mod tests {
         win::test_window();
         let ours = win::write_private("TB-TEST-482913", &|| true).unwrap();
         assert_eq!(win::read_text().as_deref(), Some("TB-TEST-482913"), "the text itself is on the clipboard");
-        assert!(win::read().is_none(), "CB-3 must skip a private write");
+        assert!(win::read(None).is_none(), "CB-3 must skip a private write");
         // MC-5 expiry: cleared only while the clipboard still holds our write (marker nonce).
         assert_eq!(win::clear_if_ours(&ours), Ok(true));
         assert_eq!(win::read_text(), None, "cleared");
@@ -421,12 +650,14 @@ mod tests {
         let (png, w, h) = win::dib_to_png(&dib).expect("convert");
         assert_eq!((w, h), (2, 2));
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
-        let c = db();
-        let id = store(&c, &Captured::Image { png: png.clone(), w, h }, 10, 1).unwrap();
-        let stored: Vec<u8> = c.query_row("SELECT data FROM clips WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        let (c, k) = db();
+        let id = store(&c, &k, &Captured::Image { png: png.clone(), w, h }, 10, 1).unwrap();
+        let sealed: Vec<u8> = c.query_row("SELECT data FROM clips WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        assert_ne!(sealed, png, "stored encrypted");
+        let stored = read(&c, &k, id, true).unwrap().plain.unwrap().2.unwrap();
         let img = image::load_from_memory_with_format(&stored, image::ImageFormat::Png).expect("stored bytes decode as PNG").to_rgba8();
         assert_eq!(img.get_pixel(0, 1).0, [255, 0, 0, 255], "bottom-up rows, BGR -> RGB, opaque");
-        assert_eq!(list(&c, "", "recent").unwrap()[0].text, "Image 2×2");
+        assert_eq!(list(&c, &k, "", "recent").unwrap()[0].text, "Image 2×2");
     }
 
     /// Regression (0.2.0 release): without `connect-src ipc: http://ipc.localhost` the CSP blocks Tauri's IPC
@@ -445,5 +676,237 @@ mod tests {
     #[test]
     fn private_write_needs_owner() {
         assert!(win::owner(0).is_err());
+    }
+
+    /// Every byte stored for the clips table, for "no plaintext on disk" checks.
+    fn raw(c: &Connection) -> Vec<u8> {
+        let mut st = c.prepare("SELECT kind, text, html, data, mac FROM clips").unwrap();
+        let mut rows = st.query([]).unwrap();
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().unwrap() {
+            for i in 0..5 {
+                match r.get_ref(i).unwrap() {
+                    ValueRef::Text(b) | ValueRef::Blob(b) => out.extend_from_slice(b),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+    fn has(hay: &[u8], needle: &str) -> bool {
+        hay.windows(needle.len()).any(|w| w == needle.as_bytes())
+    }
+
+    /// CB-5: text, HTML and image bytes are sealed; reads, copies and search see the plaintext.
+    #[test]
+    fn encrypted_at_rest_round_trip() {
+        let (c, k) = db();
+        let html = Captured::Text { text: "Hunter2 Password".into(), html: Some("<b>SECRET-HTML</b>".into()) };
+        let id = store(&c, &k, &html, 10, 1).unwrap();
+        store(&c, &k, &Captured::Files(vec!["C:\\secret-file.txt".into()]), 10, 2).unwrap();
+        let disk = raw(&c);
+        for s in ["Hunter2", "SECRET-HTML", "secret-file"] {
+            assert!(!has(&disk, s), "{s} stored in plaintext");
+        }
+        let v: i64 = c.query_row("SELECT v FROM clips WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        assert_eq!(v, V_SEALED);
+        let row = read(&c, &k, id, true).unwrap();
+        assert_eq!(row.plain.unwrap(), ("Hunter2 Password".to_string(), Some("<b>SECRET-HTML</b>".to_string()), None));
+        assert!(matches!(load(&c, &k, id).unwrap(), Captured::Text { text, html: Some(h) } if text == "Hunter2 Password" && h == "<b>SECRET-HTML</b>"));
+        assert_eq!(list(&c, &k, "hunter2", "recent").unwrap().len(), 1, "search runs over decrypted text");
+        assert_eq!(list(&c, &k, "SECRET-FILE", "recent").unwrap().len(), 1);
+        assert_eq!(list(&c, &k, "nothing", "recent").unwrap().len(), 0);
+        assert!(store(&c, &Keys::none(), &text("x"), 10, 3).is_err(), "without a key nothing is stored");
+        assert_eq!(count(&c), 2);
+    }
+
+    #[test]
+    fn search_is_unicode_case_insensitive_and_truncates() {
+        let (c, k) = db();
+        store(&c, &k, &text(&format!("ÉCOLE {}", "z".repeat(1000))), 10, 1).unwrap();
+        let l = list(&c, &k, "école", "recent").unwrap();
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].text.chars().count(), 400, "the list shows 400 chars, like substr() did");
+        // Audit L1: both directions.
+        store(&c, &k, &text("au café"), 10, 2).unwrap();
+        store(&c, &k, &text("LE CAFÉ"), 10, 3).unwrap();
+        let hits = |q: &str| list(&c, &k, q, "recent").unwrap().into_iter().map(|x| x.text).collect::<Vec<_>>();
+        assert_eq!(hits("CAFÉ"), ["LE CAFÉ", "au café"]);
+        assert_eq!(hits("café"), ["LE CAFÉ", "au café"]);
+        assert_eq!(hits("Ée"), Vec::<String>::new());
+    }
+
+    /// L2: a deleted id is never handed to a newer clip (fresh tables and rebuilt 0.5 ones).
+    #[test]
+    fn clip_ids_are_not_reused() {
+        let (c, k) = db();
+        store(&c, &k, &text("a"), 10, 1).unwrap();
+        let b = store(&c, &k, &text("b"), 10, 2).unwrap();
+        c.execute("DELETE FROM clips WHERE id = ?1", [b]).unwrap();
+        assert!(store(&c, &k, &text("c"), 10, 3).unwrap() > b);
+
+        let c = legacy_db(); // migrate() rebuilt it
+        c.execute_batch("INSERT INTO collections(id, name) VALUES (1, 'x'); INSERT INTO collection_items VALUES (1, 2);").unwrap();
+        let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE name = 'clips'", [], |r| r.get(0)).unwrap();
+        assert!(sql.contains("AUTOINCREMENT"));
+        let k = crypt::test_keys(&c);
+        assert_eq!(list(&c, &k, "", "recent").unwrap().len(), 5, "rows kept");
+        c.execute("DELETE FROM clips WHERE id = 5", []).unwrap();
+        assert_eq!(store(&c, &k, &text("new"), 100, 9).unwrap(), 6, "5 is not reused");
+        migrate(&c).unwrap(); // idempotent, keeps the collection link
+        assert_eq!(list(&c, &k, "", "collection:1").unwrap()[0].text, "old two");
+        c.execute("DELETE FROM clips WHERE id = 2", []).unwrap();
+        let n: i64 = c.query_row("SELECT count(*) FROM collection_items", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "foreign keys still cascade after the rebuild");
+    }
+
+    /// H2: Ctrl+V only into the intended window while the clipboard still holds our write.
+    #[test]
+    fn paste_guard_decisions() {
+        use win::{paste_guard, PasteBlock::*};
+        assert_eq!(paste_guard(42, 42, Some(7), 7), Ok(()));
+        assert_eq!(paste_guard(0, 42, Some(7), 7), Err(NoTarget), "flyout opened over Toolbelt itself");
+        assert_eq!(paste_guard(0, 0, Some(7), 7), Err(NoTarget));
+        assert_eq!(paste_guard(42, 43, Some(7), 7), Err(NotFocused), "focus didn't come back");
+        assert_eq!(paste_guard(42, 42, Some(7), 8), Err(ClipboardChanged), "a mail code was copied meanwhile");
+        assert_eq!(paste_guard(42, 42, None, 7), Err(ClipboardChanged), "our write was never confirmed");
+    }
+
+    /// M5 caps (checked on headers before copying) and L1 standalone formats.
+    #[test]
+    fn capture_caps_and_formats() {
+        let dib = |w: i32, h: i32| [40u32.to_le_bytes(), w.to_le_bytes().map(|b| b), h.to_le_bytes()].concat();
+        assert!(win::dib_ok(&dib(1920, 1080)));
+        assert!(win::dib_ok(&dib(1920, -1080)), "top-down");
+        assert!(!win::dib_ok(&dib(100_000, 100_000)), "10 GP");
+        assert!(!win::dib_ok(&dib(0, 10)));
+        assert!(!win::dib_ok(&dib(10, 10)[..8]), "truncated");
+        assert!(!win::dib_ok(&[[12u32.to_le_bytes(), [0; 4]].concat(), vec![0; 4]].concat()), "core header");
+        let png = |w: u32, h: u32| [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], &w.to_be_bytes(), &h.to_be_bytes()].concat();
+        assert_eq!(win::png_dims(&png(640, 480)), Some((640, 480)));
+        assert_eq!(win::png_dims(&png(50_000, 50_000)), None);
+        assert_eq!(win::png_dims(&b"GIF89a................."[..]), None);
+        // Restoring a huge or damaged image is refused before the clipboard is opened.
+        assert!(win::prepare(&Captured::Image { png: png(50_000, 50_000), w: 0, h: 0 }).is_err());
+        let (real, ..) = win::dib_to_png(&[dib(1, 1), vec![1, 0, 32, 0], vec![0; 24], vec![1, 2, 3, 0]].concat()).unwrap();
+        let f = win::prepare(&Captured::Image { png: real.clone(), w: 1, h: 1 }).unwrap();
+        assert_eq!((f.len(), f[0].2, &f[1].1), (2, true, &real), "DIB required, PNG as is");
+        assert!(win::prepare(&text("x")).unwrap()[0].2);
+        // HTML-only producers: text from the fragment.
+        let cf = "Version:0.9\r\nStartHTML:1\r\n<html><body><!--StartFragment--><b>Fish &amp; chips</b>&nbsp;<i>&lt;3</i><!--EndFragment--></body></html>";
+        assert_eq!(win::html_text(cf), "Fish & chips <3");
+        assert_eq!(win::html_text("<p>no markers</p>"), "no markers");
+        assert_eq!(win::html_text("<!--StartFragment--><img src=x><!--EndFragment-->"), "", "image-only fragment");
+    }
+
+    /// A 0.5 database: the old schema with plaintext rows (and one damaged row).
+    fn legacy_db() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE clips(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, html TEXT, data BLOB,
+                                pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+             INSERT INTO clips(kind, text, html, data, pinned, created_at) VALUES
+               ('text', 'old secret one', NULL, NULL, 1, 1),
+               ('html', 'old two', '<i>old html</i>', NULL, 0, 2),
+               ('image', 'Image 1×1', NULL, x'89504E470D0A1A0A', 0, 3),
+               ('text', x'FF00FE', NULL, NULL, 0, 4),
+               ('text', 'old newest', NULL, NULL, 0, 5);",
+        )
+        .unwrap();
+        migrate(&c).unwrap();
+        c
+    }
+    fn versions(c: &Connection) -> Vec<i64> {
+        let mut st = c.prepare("SELECT v FROM clips ORDER BY id").unwrap();
+        let r = st.query_map([], |r| r.get(0)).unwrap();
+        r.map(Result::unwrap).collect()
+    }
+
+    #[test]
+    fn legacy_rows_are_encrypted_in_place() {
+        let c = legacy_db();
+        let k = crypt::test_keys(&c);
+        assert_eq!(versions(&c), [0, 0, 0, 0, 0], "migrate() only adds the columns");
+        let before: Vec<String> = list(&c, &k, "", "recent").unwrap().into_iter().map(|x| x.text).collect();
+        assert_eq!(before, ["old newest", UNREADABLE, "Image 1×1", "old two", "old secret one"], "plaintext rows read as before");
+        // A new capture while old rows are still plaintext: both formats read correctly side by side.
+        let new = store(&c, &k, &text("new sealed"), 100, 6).unwrap();
+        assert_eq!(list(&c, &k, "", "recent").unwrap()[0].text, "new sealed");
+        c.execute("DELETE FROM clips WHERE id = ?1", [new]).unwrap();
+
+        // Interrupted after two rows: the transaction rolls back, nothing is half-migrated.
+        assert!(encrypt_legacy_until(&c, &k, 2).is_err());
+        assert_eq!(versions(&c), [0, 0, 0, 0, 0]);
+        assert!(has(&raw(&c), "old secret one"));
+
+        assert_eq!(encrypt_legacy(&c, &k).unwrap(), (4, 1), "the damaged row is left alone, not deleted");
+        assert_eq!(versions(&c), [1, 1, 1, 0, 1]);
+        let disk = raw(&c);
+        for s in ["old secret one", "old html", "old newest"] {
+            assert!(!has(&disk, s), "{s} still in plaintext");
+        }
+        assert!(!disk.windows(8).any(|w| w == b"\x89PNG\r\n\x1a\n"), "image bytes sealed");
+        let after: Vec<String> = list(&c, &k, "", "recent").unwrap().into_iter().map(|x| x.text).collect();
+        assert_eq!(after, before, "same items, same order, same text");
+        assert_eq!(list(&c, &k, "", "pinned").unwrap()[0].text, "old secret one", "metadata untouched");
+        assert!(matches!(load(&c, &k, 3).unwrap(), Captured::Image { png, .. } if png == b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(read(&c, &k, 2, false).unwrap().plain.unwrap().1.as_deref(), Some("<i>old html</i>"));
+        // Dedupe works on migrated rows (their keyed hash was computed): re-copying the newest bumps it.
+        assert_eq!(store(&c, &k, &text("old newest"), 100, 9).unwrap(), 5);
+        assert_eq!(count(&c), 5);
+        assert_eq!(encrypt_legacy(&c, &k).unwrap(), (0, 1), "idempotent");
+    }
+
+    /// Wrong key, tampered data, unknown format: shown as unreadable, never misread, never deleted, never a crash.
+    #[test]
+    fn undecryptable_rows() {
+        let (c, k) = db();
+        let good = store(&c, &k, &text("readable"), 100, 1).unwrap();
+        // Sealed under another database's key (same key id 1: GCM authentication fails).
+        let other_db = Connection::open_in_memory().unwrap();
+        migrate(&other_db).unwrap();
+        let other = crypt::test_keys(&other_db);
+        let foreign = store(&other_db, &other, &Captured::Image { png: vec![1, 2, 3], w: 1, h: 1 }, 100, 2).unwrap();
+        let (t, d, m): (Vec<u8>, Vec<u8>, Vec<u8>) =
+            other_db.query_row("SELECT text, data, mac FROM clips WHERE id = ?1", [foreign], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        c.execute("INSERT INTO clips(kind, v, text, data, mac, created_at) VALUES ('image', 1, ?1, ?2, ?3, 2)", params![t, d, m]).unwrap();
+        let foreign = c.last_insert_rowid();
+        // Tampered ciphertext, and a row in a future format.
+        let tampered = store(&c, &k, &text("tamper me"), 100, 3).unwrap();
+        let mut blob: Vec<u8> = c.query_row("SELECT text FROM clips WHERE id = ?1", [tampered], |r| r.get(0)).unwrap();
+        *blob.last_mut().unwrap() ^= 1;
+        c.execute("UPDATE clips SET text = ?1 WHERE id = ?2", params![blob, tampered]).unwrap();
+        let future = store(&c, &k, &text("future"), 100, 4).unwrap();
+        c.execute("UPDATE clips SET v = 7 WHERE id = ?1", [future]).unwrap();
+
+        let l = list(&c, &k, "", "recent").unwrap();
+        assert_eq!(l.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), [UNREADABLE, UNREADABLE, UNREADABLE, "readable"]);
+        assert_eq!(list(&c, &k, "a", "recent").unwrap().len(), 1, "unreadable items match no search");
+        for id in [foreign, tampered, future] {
+            assert_eq!(load(&c, &k, id).err().as_deref(), Some(UNREADABLE_ERR));
+            assert!(read(&c, &k, id, true).unwrap().plain.is_err());
+        }
+        assert!(read(&c, &k, good, true).unwrap().plain.is_ok());
+        assert_eq!(count(&c), 4, "nothing deleted");
+        // A copy of a different item still stores fine next to them.
+        store(&c, &k, &text("after"), 100, 5).unwrap();
+        assert_eq!(count(&c), 5);
+    }
+
+    /// Search over decrypted rows: `cargo test -- --ignored --nocapture search_speed`.
+    #[test]
+    #[ignore]
+    fn search_speed() {
+        let (c, k) = db();
+        for i in 0..5000i64 {
+            store(&c, &k, &text(&format!("item {i} lorem ipsum dolor sit amet, consectetur adipiscing elit {}", "x".repeat((i % 400) as usize))), 10_000, i).unwrap();
+        }
+        let t = std::time::Instant::now();
+        let n = list(&c, &k, "4999", "recent").unwrap().len();
+        let search = t.elapsed();
+        let t = std::time::Instant::now();
+        let all = list(&c, &k, "", "recent").unwrap().len();
+        println!("5000 rows: search {search:?} ({n} hit), full list {:?} ({all})", t.elapsed());
+        assert_eq!(n, 1);
     }
 }

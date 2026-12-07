@@ -330,7 +330,7 @@ fn run(mode: Mode) -> Option<Picked> {
     let r = unsafe { run_inner(mode) };
     BUSY.store(false, Ordering::SeqCst);
     r.unwrap_or_else(|e| {
-        eprintln!("overlay: {e}");
+        crate::logln!("overlay: {e}");
         None
     })
 }

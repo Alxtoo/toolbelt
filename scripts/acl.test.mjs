@@ -12,7 +12,7 @@ const main = json('capabilities/main.json');
 const flyoutCommands = [
   'get_settings', 'open_main', 'hide_flyout', 'clip_list', 'clip_delete', 'clip_pin', 'clip_paste',
   'timer_list', 'timer_add', 'timer_create', 'timer_cancel', 'timer_dismiss', 'mail_status', 'mail_copy',
-  'media_state', 'media_play_pause', 'media_next', 'media_prev', 'media_seek', 'awake_get', 'awake_set', 'ocr_start', 'color_start',
+  'media_state', 'media_play_pause', 'media_next', 'media_prev', 'media_seek', 'awake_get', 'awake_set', 'ocr_start', 'color_start', 'log_frontend_error',
 ];
 
 test('every registered app command participates in the ACL', () => {

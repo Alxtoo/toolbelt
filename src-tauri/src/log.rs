@@ -1,0 +1,269 @@
+//! LG-1: a small rotating log in `%APPDATA%\Toolbelt\logs` (the installed app has no console).
+//! `toolbelt.log` plus up to `KEEP` older files of at most `MAX_FILE` bytes each (~5 MB in all).
+//! Entries name error kinds and context only, never user content or secrets; `scrub` is the last line of defence.
+
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+#[cfg(test)]
+use std::path::Path;
+use std::sync::Mutex;
+
+const MAX_FILE: u64 = 1024 * 1024;
+const KEEP: usize = 4;
+const MAX_LINE: usize = 500;
+
+/// Logs one line (like `eprintln!`), scrubbed. Use for error kinds and context only, never for user content.
+#[macro_export]
+macro_rules! logln {
+    ($($t:tt)*) => { $crate::log::write(&format!($($t)*)) };
+}
+
+pub struct Log {
+    dir: PathBuf,
+    file: Option<File>,
+    size: u64,
+}
+
+static LOG: Mutex<Option<Log>> = Mutex::new(None);
+
+/// Starts logging to `dir` (created if needed) and logs panics (location only, see `panic_line`).
+pub fn init(dir: PathBuf) {
+    *LOG.lock().unwrap_or_else(|p| p.into_inner()) = Some(Log::open(dir));
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        write(&panic_line(info));
+        default(info);
+    }));
+}
+
+pub fn dir() -> Option<PathBuf> {
+    LOG.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|l| l.dir.clone())
+}
+
+/// A panic's location; its message only when it's a literal (`panic!("…")`): a formatted message or an unwrapped
+/// error can carry anything.
+fn panic_line(info: &std::panic::PanicHookInfo) -> String {
+    let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_else(|| "?".into());
+    let msg = info.payload().downcast_ref::<&'static str>().copied().unwrap_or("(message not logged)");
+    format!("panic at {at}: {msg}")
+}
+
+/// Writes a line to the log (and stderr in debug builds). Never fails: a log that can't be written is dropped.
+pub fn write(msg: &str) {
+    let line = scrub(msg);
+    #[cfg(debug_assertions)]
+    eprintln!("{line}");
+    // A poisoned lock (a panic while logging) must not silence the panic hook.
+    if let Some(l) = LOG.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+        l.append(&line, now_secs());
+    }
+}
+
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// UTC civil time `[year, month, day, hour, minute, second]` from Unix seconds (Howard Hinnant's days_from_civil inverse).
+pub fn civil(secs: u64) -> [u64; 6] {
+    let (days, rem) = ((secs / 86400) as i64, secs % 86400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    [y as u64, m as u64, d as u64, rem / 3600, rem / 60 % 60, rem % 60]
+}
+
+/// `yyyymmdd-hhmmss` (UTC), for file names.
+pub fn stamp(secs: u64) -> String {
+    let [y, mo, d, h, mi, s] = civil(secs);
+    format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}")
+}
+
+impl Log {
+    pub fn open(dir: PathBuf) -> Log {
+        let _ = std::fs::create_dir_all(&dir);
+        let mut l = Log { dir, file: None, size: 0 };
+        l.reopen();
+        l
+    }
+
+    fn path(&self, n: usize) -> PathBuf {
+        self.dir.join(if n == 0 { "toolbelt.log".to_string() } else { format!("toolbelt.{n}.log") })
+    }
+
+    fn reopen(&mut self) {
+        self.file = OpenOptions::new().create(true).append(true).open(self.path(0)).ok();
+        self.size = self.file.as_ref().and_then(|f| f.metadata().ok()).map(|m| m.len()).unwrap_or(0);
+    }
+
+    /// toolbelt.log -> .1 -> .2 … -> .KEEP (the oldest is dropped). Only these fixed names are touched.
+    fn rotate(&mut self) {
+        self.file = None;
+        let _ = std::fs::remove_file(self.path(KEEP));
+        for n in (0..KEEP).rev() {
+            let _ = std::fs::rename(self.path(n), self.path(n + 1));
+        }
+        self.reopen();
+    }
+
+    pub fn append(&mut self, line: &str, now: u64) {
+        let [y, mo, d, h, mi, s] = civil(now);
+        let entry = format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z {line}\n");
+        if self.size > 0 && self.size + entry.len() as u64 > MAX_FILE {
+            self.rotate();
+        }
+        if let Some(f) = self.file.as_mut() {
+            if f.write_all(entry.as_bytes()).is_ok() {
+                self.size += entry.len() as u64;
+            }
+        }
+    }
+}
+
+/// Defence in depth for messages that wrap other errors: one line, at most `MAX_LINE` chars, with quoted strings
+/// (serde/toml errors quote the offending value), e-mail addresses, URLs and the Windows user name replaced.
+pub fn scrub(msg: &str) -> String {
+    let mut out = String::with_capacity(msg.len().min(MAX_LINE));
+    let mut quoted = false;
+    for c in msg.chars() {
+        if c == '"' {
+            if !quoted {
+                out.push_str("\"…");
+            }
+            quoted = !quoted;
+            if !quoted {
+                out.push('"');
+            }
+        } else if !quoted {
+            out.push(if c.is_control() { ' ' } else { c });
+        }
+    }
+    let words: Vec<String> = out
+        .split(' ')
+        .map(|w| {
+            let lw = w.to_ascii_lowercase();
+            if lw.contains("://") || lw.starts_with("www.") || lw.starts_with("mailto:") {
+                "<url>".into()
+            } else if w.contains('@') {
+                "<redacted>".into()
+            } else {
+                user_dir(w)
+            }
+        })
+        .collect();
+    words.join(" ").chars().take(MAX_LINE).collect()
+}
+
+/// `C:\Users\<name>\…` -> `C:\Users\<user>\…` (a path in an OS error names the account).
+fn user_dir(w: &str) -> String {
+    let lw = w.to_ascii_lowercase();
+    for sep in ['\\', '/'] {
+        let key = format!("{sep}users{sep}");
+        if let Some(i) = lw.find(&key) {
+            let start = i + key.len();
+            let end = w[start..].find(['\\', '/']).map(|e| start + e).unwrap_or(w.len());
+            return format!("{}<user>{}", &w[..start], &w[end..]);
+        }
+    }
+    w.to_string()
+}
+
+/// For a log read back in tests.
+#[cfg(test)]
+pub fn read_all(dir: &Path) -> String {
+    let mut s = String::new();
+    for n in (0..=KEEP).rev() {
+        let p = if n == 0 { dir.join("toolbelt.log") } else { dir.join(format!("toolbelt.{n}.log")) };
+        s.push_str(&std::fs::read_to_string(p).unwrap_or_default());
+    }
+    s
+}
+
+#[cfg(test)]
+pub(crate) fn test_dir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("tb-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Points the global log at `dir` for a test (tests that check the global log run serially through this lock).
+#[cfg(test)]
+pub(crate) fn capture(dir: &Path) -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    let g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    *LOG.lock().unwrap() = Some(Log::open(dir.to_path_buf()));
+    g
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn civil_dates() {
+        assert_eq!(civil(0), [1970, 1, 1, 0, 0, 0]);
+        assert_eq!(civil(951_782_400), [2000, 2, 29, 0, 0, 0], "leap day");
+        assert_eq!(civil(1_796_657_445), [2026, 12, 7, 15, 30, 45]);
+        assert_eq!(stamp(1_796_657_445), "20261207-153045");
+    }
+
+    #[test]
+    fn rotation_caps_size_and_files() {
+        let d = test_dir("logrot");
+        std::fs::write(d.join("other.txt"), "keep").unwrap();
+        let mut l = Log::open(d.clone());
+        let line = "x".repeat(400);
+        for _ in 0..20_000 {
+            l.append(&line, 0);
+        }
+        let mut names: Vec<String> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["other.txt", "toolbelt.1.log", "toolbelt.2.log", "toolbelt.3.log", "toolbelt.4.log", "toolbelt.log"]);
+        let total: u64 = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum();
+        assert!(total <= (KEEP as u64 + 1) * MAX_FILE + 4, "{total}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn scrub_redacts() {
+        let s = scrub("invalid type: string \"hunter2\", expected u32\nnext line");
+        assert_eq!(s, "invalid type: string \"…\", expected u32 next line");
+        assert_eq!(scrub("login for me@gmail.com failed"), "login for <redacted> failed");
+        assert_eq!(scrub("GET https://x.test/?q=secret failed"), "GET <url> failed");
+        assert_eq!(scrub(r"can't open C:\Users\Alice\AppData\x"), r"can't open C:\Users\<user>\AppData\x");
+        assert_eq!(scrub(&"y".repeat(2000)).chars().count(), MAX_LINE);
+        assert_eq!(scrub("unterminated \"secret"), "unterminated \"…");
+    }
+
+    /// A known secret pushed through the real error paths (config parse, logln with wrapped errors, frontend
+    /// errors, a formatted panic) never reaches the log file; the context around it does.
+    #[test]
+    fn secrets_never_reach_the_log() {
+        const S: &str = "Hunter2Secret";
+        let d = test_dir("logsecret");
+        let g = capture(&d);
+        init(d.clone());
+        crate::config::parse(&format!("history_limit = \"{S}\"\n"));
+        crate::config::parse(&format!("history_limit = 1\n{S} = = 3\n"));
+        crate::logln!("mail: login failed: server said \"{S}\" for {S}@gmail.com via https://x.test/{S}");
+        crate::data::log_frontend_error(format!("Error {S}"), format!("note text {S}"));
+        let _ = std::panic::catch_unwind(|| panic!("clipboard text: {}", S));
+        let _ = std::panic::catch_unwind(|| panic!("literal panic"));
+        *LOG.lock().unwrap() = None; // closes the file before reading/removing it
+        let _ = std::panic::take_hook();
+        drop(g);
+        let log = read_all(&d);
+        assert!(!log.contains(S), "{log}");
+        for ctx in ["config.toml invalid at line 1", "config.toml invalid at line 2", "mail: login failed", "frontend: ? at ?", "(message not logged)", "literal panic"] {
+            assert!(log.contains(ctx), "missing {ctx:?} in {log}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

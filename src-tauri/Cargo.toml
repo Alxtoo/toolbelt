@@ -35,6 +35,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 sha2 = "0.10"
 base64 = "0.23"
 tauri-plugin-dialog = "2"
+# Clipboard history at rest (CB-5): AES-GCM + HMAC; already in the tree through rustls, no new crate.
+ring = "0.17"
 
 [dependencies.windows]
 version = "0.61"

@@ -109,16 +109,22 @@ fn path() -> PathBuf {
 /// defaults without overwriting it, so a typo never destroys the user's settings.
 pub fn load() -> Config {
     match std::fs::read_to_string(path()) {
-        Ok(s) => toml::from_str(&s).unwrap_or_else(|e| {
-            eprintln!("config.toml invalid, using defaults: {e}");
-            Config::default()
-        }),
+        Ok(s) => parse(&s),
         Err(_) => {
             let c = Config::default();
             let _ = save(&c);
             c
         }
     }
+}
+
+/// A malformed file is logged by line only: toml/serde errors quote the offending value (LG-1).
+pub(crate) fn parse(s: &str) -> Config {
+    toml::from_str(s).unwrap_or_else(|e: toml::de::Error| {
+        let line = e.span().map(|r| s[..r.start.min(s.len())].matches('\n').count() + 1);
+        crate::logln!("config.toml invalid{}, using defaults", line.map(|l| format!(" at line {l}")).unwrap_or_default());
+        Config::default()
+    })
 }
 
 pub fn save(c: &Config) -> Result<(), String> {

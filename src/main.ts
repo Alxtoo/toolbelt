@@ -7,6 +7,18 @@ import './app.css';
 import Flyout from './Flyout.svelte';
 import Main from './Main.svelte';
 
+// LG-1: uncaught errors and unhandled rejections go to the log as their type and script location only, never the
+// message (it can quote user content); Rust checks both fields again.
+const where = (s: string | undefined) => s?.match(/\/([\w.-]+(?:\/[\w.-]+)*:\d+:\d+)\)?\s*$/m)?.[1] ?? '?';
+const report = (kind: unknown, at: string) => invoke('log_frontend_error', { kind: String(kind), at }).catch(() => {});
+window.addEventListener('error', (e) =>
+  report(e.error?.name ?? 'Error', `${e.filename ? new URL(e.filename, location.href).pathname.slice(1) : '?'}:${e.lineno}:${e.colno}`),
+);
+window.addEventListener('unhandledrejection', (e) => {
+  const r = e.reason;
+  report(r instanceof Error ? r.name : typeof r, r instanceof Error ? where(r.stack?.split('\n').find((l) => /:\d+:\d+/.test(l))) : '?');
+});
+
 const win = getCurrentWebviewWindow();
 const isFlyout = win.label === 'flyout';
 if (isFlyout) document.body.classList.add('flyout');

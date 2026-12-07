@@ -268,13 +268,13 @@ pub fn setup(app: &AppHandle) {
                     let (level, note) = tray_status(counts);
                     crate::set_status(&app, "timers", level, &note);
                 }
-                Err(err) => eprintln!("timer status: {err}"),
+                Err(err) => crate::logln!("timer status: {err}"),
             }
             let next = match r {
                 Ok((fired, next)) => {
                     for t in &fired {
                         if let Err(err) = toast(&app, t) {
-                            eprintln!("timer toast failed: {err}");
+                            crate::logln!("timer toast failed: {err}");
                         }
                     }
                     if !fired.is_empty() {
@@ -283,7 +283,7 @@ pub fn setup(app: &AppHandle) {
                     next
                 }
                 Err(err) => {
-                    eprintln!("timer scheduler: {err}");
+                    crate::logln!("timer scheduler: {err}");
                     None
                 }
             };

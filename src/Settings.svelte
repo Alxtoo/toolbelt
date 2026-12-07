@@ -253,6 +253,7 @@
       {#if mailMsg}<span class:ok={mailMsg.ok && !busy} class:shimmer={busy} class:err={!mailMsg.ok}>{mailMsg.msg}</span>{/if}
     </div>
   </form>
+  {#await import('./lib/DataSettings.svelte') then m}<m.default />{/await}
 {/if}
 
 <style>

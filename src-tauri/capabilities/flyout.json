@@ -32,6 +32,7 @@
     "allow-awake-get",
     "allow-awake-set",
     "allow-ocr-start",
-    "allow-color-start"
+    "allow-color-start",
+    "allow-log-frontend-error"
   ]
 }

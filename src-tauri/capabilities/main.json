@@ -84,6 +84,10 @@
     "allow-convert-delete",
     "allow-convert-clear",
     "allow-changelog",
-    "allow-open-url"
+    "allow-open-url",
+    "allow-data-info",
+    "allow-data-export",
+    "allow-data-open",
+    "allow-log-frontend-error"
   ]
 }

@@ -44,13 +44,13 @@ pub fn start_listener(listen: bool, on_capture: impl Fn(Captured) + Send + Sync 
             Some(HWND_MESSAGE), None, Some(hinst.into()), None,
         ) {
             Ok(h) => h,
-            Err(e) => return eprintln!("clipboard listener window failed: {e}"),
+            Err(e) => return crate::logln!("clipboard listener window failed: {e}"),
         };
         HWND_SELF.store(hwnd.0 as isize, Ordering::SeqCst);
         // Keep the thread (and so the window) alive even if listening fails: writes still need the owner.
         if listen {
             if let Err(e) = AddClipboardFormatListener(hwnd) {
-                eprintln!("AddClipboardFormatListener failed: {e}");
+                crate::logln!("AddClipboardFormatListener failed: {e}");
             }
         }
         let mut msg = MSG::default();
@@ -62,12 +62,9 @@ pub fn start_listener(listen: bool, on_capture: impl Fn(Captured) + Send + Sync 
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_CLIPBOARDUPDATE {
-        let own = GetClipboardOwner().map(|h| h == hwnd).unwrap_or(false);
-        if !own {
-            if let Some(cap) = read() {
-                if let Some(cb) = ON_CAPTURE.get() {
-                    cb(cap);
-                }
+        if let Some(cap) = read(Some(hwnd)) {
+            if let Some(cb) = ON_CAPTURE.get() {
+                cb(cap);
             }
         }
         return LRESULT(0);
@@ -94,43 +91,117 @@ fn open_while(hwnd: Option<HWND>, live: &dyn Fn() -> bool) -> bool {
     false
 }
 
-unsafe fn global_bytes(h: HANDLE) -> Option<Vec<u8>> {
+/// M5 capture caps, checked on the Win32 allocation size and the image header before anything is copied.
+pub(super) const MAX_TEXT_BYTES: usize = 16 << 20; // CF_UNICODETEXT / CF_HTML allocation
+pub(super) const MAX_IMAGE_BYTES: usize = 192 << 20; // CF_DIB / PNG allocation
+pub(super) const MAX_PIXELS: u64 = 40_000_000; // decoded size (RGBA: 160 MB)
+
+fn pixels_ok(w: u64, h: u64) -> bool {
+    w > 0 && h > 0 && w * h <= MAX_PIXELS
+}
+
+/// A CF_DIB's BITMAPINFOHEADER (first 40 bytes) within the pixel cap (height < 0: top-down).
+pub(super) fn dib_ok(head: &[u8]) -> bool {
+    let Some(h) = head.get(..12) else { return false };
+    let i32_at = |o: usize| i32::from_le_bytes(h[o..o + 4].try_into().unwrap());
+    u32::from_le_bytes(h[..4].try_into().unwrap()) >= 40 && pixels_ok(i32_at(4).unsigned_abs().into(), i32_at(8).unsigned_abs().into())
+}
+
+/// A PNG's width and height from its IHDR, if it is a PNG within the pixel cap.
+pub(super) fn png_dims(head: &[u8]) -> Option<(u32, u32)> {
+    let h = head.get(..24)?;
+    let be = |o: usize| u32::from_be_bytes(h[o..o + 4].try_into().unwrap());
+    let ok = h.starts_with(b"\x89PNG\r\n\x1a\n") && &h[12..16] == b"IHDR" && pixels_ok(be(16).into(), be(20).into());
+    ok.then(|| (be(16), be(20)))
+}
+
+/// Copies a clipboard allocation of at most `max` bytes whose start passes `head_ok`; nothing is copied otherwise.
+unsafe fn global_bytes(h: HANDLE, max: usize, head_ok: fn(&[u8]) -> bool) -> Option<Vec<u8>> {
     let g = HGLOBAL(h.0);
+    let size = GlobalSize(g);
+    if size > max {
+        return None;
+    }
     let p = GlobalLock(g) as *const u8;
     if p.is_null() {
         return None;
     }
-    let v = std::slice::from_raw_parts(p, GlobalSize(g)).to_vec();
+    let all = std::slice::from_raw_parts(p, size);
+    let v = head_ok(&all[..size.min(64)]).then(|| all.to_vec());
     let _ = GlobalUnlock(g);
-    Some(v)
+    v
 }
 
-unsafe fn get(format: u32) -> Option<Vec<u8>> {
+fn any(_: &[u8]) -> bool {
+    true
+}
+
+unsafe fn get_capped(format: u32, max: usize, head_ok: fn(&[u8]) -> bool) -> Option<Vec<u8>> {
     if IsClipboardFormatAvailable(format).is_err() {
         return None;
     }
-    global_bytes(GetClipboardData(format).ok()?)
+    global_bytes(GetClipboardData(format).ok()?, max, head_ok)
 }
 
-pub(super) fn read() -> Option<Captured> {
+/// Small formats (flags, markers).
+unsafe fn get(format: u32) -> Option<Vec<u8>> {
+    get_capped(format, 4096, any)
+}
+
+/// `own`: our window; the clipboard owner is checked while it's open, so a write of ours is never captured.
+pub(super) fn read(own: Option<HWND>) -> Option<Captured> {
     if !open(None) {
         return None;
     }
-    let r = unsafe { read_open() };
+    let r = unsafe { read_open(own) };
     let _ = unsafe { CloseClipboard() };
     // Image conversion happens after closing so other apps aren't blocked meanwhile.
     match r? {
         Raw::Done(c) => Some(c),
+        Raw::Png(png) => png_dims(&png).map(|(w, h)| Captured::Image { png, w, h }),
         Raw::Dib(dib) => dib_to_png(&dib).map(|(png, w, h)| Captured::Image { png, w, h }),
     }
 }
 
 enum Raw {
     Done(Captured),
+    Png(Vec<u8>),
     Dib(Vec<u8>),
 }
 
-unsafe fn read_open() -> Option<Raw> {
+/// CF_HTML ("Version:…StartFragment:…") -> its HTML text, NUL-terminated.
+fn cf_html(b: &[u8]) -> String {
+    let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+    String::from_utf8_lossy(&b[..end]).into_owned()
+}
+
+/// Plain text of a CF_HTML payload for an HTML-only copy: the fragment, tags dropped, common entities decoded.
+/// shortcut: no full HTML parser (block elements don't become line breaks); the HTML itself is kept for pasting.
+pub(super) fn html_text(cf: &str) -> String {
+    let frag = match (cf.find("<!--StartFragment-->"), cf.find("<!--EndFragment-->")) {
+        (Some(s), Some(e)) if s + 20 <= e => &cf[s + 20..e],
+        _ => cf.find('<').map_or(cf, |i| &cf[i..]),
+    };
+    let mut out = String::new();
+    let mut tag = false;
+    for c in frag.chars() {
+        match c {
+            '<' => tag = true,
+            '>' if tag => tag = false,
+            _ if !tag => out.push(c),
+            _ => {}
+        }
+    }
+    let out = [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")]
+        .iter()
+        .fold(out, |s, (from, to)| s.replace(from, to));
+    out.trim().to_string()
+}
+
+unsafe fn read_open(own: Option<HWND>) -> Option<Raw> {
+    if own.is_some() && GetClipboardOwner().ok() == own {
+        return None; // our own write (copy, paste, private code): not captured again
+    }
     let exclude = IsClipboardFormatAvailable(fmt(w!("ExcludeClipboardContentFromMonitorProcessing"))).is_ok();
     let can_include_fmt = fmt(w!("CanIncludeInClipboardHistory"));
     let can_include = if IsClipboardFormatAvailable(can_include_fmt).is_ok() {
@@ -154,19 +225,26 @@ unsafe fn read_open() -> Option<Raw> {
             .collect();
         return (!files.is_empty()).then_some(Raw::Done(Captured::Files(files)));
     }
-    if let Some(b) = get(CF_UNICODETEXT.0 as u32) {
+    let html = || get_capped(fmt(w!("HTML Format")), MAX_TEXT_BYTES, any).map(|b| cf_html(&b));
+    if let Some(b) = get_capped(CF_UNICODETEXT.0 as u32, MAX_TEXT_BYTES, any) {
         let w: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
         let text = String::from_utf16_lossy(&w);
-        if text.trim().is_empty() {
-            return None;
+        if !text.is_empty() {
+            return Some(Raw::Done(Captured::Text { text, html: html() })); // whitespace-only text is a real copy too
         }
-        let html = get(fmt(w!("HTML Format"))).map(|b| {
-            let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-            String::from_utf8_lossy(&b[..end]).into_owned()
-        });
-        return Some(Raw::Done(Captured::Text { text, html }));
     }
-    if let Some(dib) = get(CF_DIB.0 as u32) {
+    // An HTML-only producer: its text is derived from the fragment (an image-only fragment falls through).
+    if let Some(h) = html() {
+        let text = html_text(&h);
+        if !text.is_empty() {
+            return Some(Raw::Done(Captured::Text { text, html: Some(h) }));
+        }
+    }
+    // PNG first: lossless with alpha, and stored as is (no conversion).
+    if let Some(png) = get_capped(fmt(w!("PNG")), MAX_IMAGE_BYTES, |h| png_dims(h).is_some()) {
+        return Some(Raw::Png(png));
+    }
+    if let Some(dib) = get_capped(CF_DIB.0 as u32, MAX_IMAGE_BYTES, dib_ok) {
         return Some(Raw::Dib(dib));
     }
     None
@@ -218,49 +296,94 @@ fn utf16z(s: &str) -> Vec<u8> {
     s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
 }
 
+/// The formats `write` puts on the clipboard: (format, bytes, required). Built before the clipboard is opened
+/// (M5: an image is decoded and re-encoded here, not while every other app is locked out).
+pub(super) fn prepare(cap: &Captured) -> Result<Vec<(u32, Vec<u8>, bool)>, String> {
+    Ok(match cap {
+        Captured::Text { text, html } => {
+            let mut v = vec![(CF_UNICODETEXT.0 as u32, utf16z(text), true)];
+            if let Some(h) = html {
+                v.push((fmt(w!("HTML Format")), [h.as_bytes(), &[0]].concat(), false));
+            }
+            v
+        }
+        Captured::Files(files) => {
+            let mut b = vec![0u8; std::mem::size_of::<DROPFILES>()];
+            let header = b.len() as u32;
+            b[0..4].copy_from_slice(&header.to_le_bytes()); // pFiles
+            b[16..20].copy_from_slice(&1u32.to_le_bytes()); // fWide
+            for f in files {
+                b.extend(utf16z(f));
+            }
+            b.extend([0, 0]);
+            vec![(CF_HDROP.0 as u32, b, true)]
+        }
+        Captured::Image { png, .. } => {
+            png_dims(png).ok_or("The image is too large or damaged")?;
+            let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+            // shortcut: CF_DIB is 24bpp (alpha dropped); the "PNG" format keeps it for apps that read it.
+            let mut bmp = Vec::new();
+            img.to_rgb8().write_to(&mut std::io::Cursor::new(&mut bmp), image::ImageFormat::Bmp).map_err(|e| e.to_string())?;
+            vec![(CF_DIB.0 as u32, bmp.split_off(14), true), (fmt(w!("PNG")), png.clone(), false)]
+        }
+    })
+}
+
 pub fn write(cap: &Captured) -> Result<(), String> {
+    let data = prepare(cap)?;
     let hwnd = HWND(HWND_SELF.load(Ordering::SeqCst) as *mut _);
     if !open((!hwnd.is_invalid()).then_some(hwnd)) {
         return Err("clipboard is busy".into());
     }
     let r = unsafe {
         let _ = EmptyClipboard();
-        match cap {
-            Captured::Text { text, html } => {
-                let r = set(CF_UNICODETEXT.0 as u32, &utf16z(text));
-                if let Some(h) = html {
-                    let mut b = h.as_bytes().to_vec();
-                    b.push(0);
-                    let _ = set(fmt(w!("HTML Format")), &b);
-                }
-                r
-            }
-            Captured::Files(files) => {
-                let mut b = vec![0u8; std::mem::size_of::<DROPFILES>()];
-                let header = b.len() as u32;
-                b[0..4].copy_from_slice(&header.to_le_bytes()); // pFiles
-                b[16..20].copy_from_slice(&1u32.to_le_bytes()); // fWide
-                for f in files {
-                    b.extend(utf16z(f));
-                }
-                b.extend([0, 0]);
-                set(CF_HDROP.0 as u32, &b)
-            }
-            Captured::Image { png, .. } => match image::load_from_memory(png) {
-                Ok(img) => {
-                    // shortcut: CF_DIB is 24bpp (alpha dropped); the "PNG" format keeps it for apps that read it.
-                    let mut bmp = Vec::new();
-                    let enc = img.to_rgb8().write_to(&mut std::io::Cursor::new(&mut bmp), image::ImageFormat::Bmp);
-                    let r = enc.map_err(|e| e.to_string()).and_then(|_| set(CF_DIB.0 as u32, &bmp[14..]));
-                    let _ = set(fmt(w!("PNG")), png);
-                    r
-                }
-                Err(e) => Err(e.to_string()),
-            },
-        }
+        data.iter().try_for_each(|(f, b, required)| match set(*f, b) {
+            Err(e) if *required => Err(e),
+            _ => Ok(()),
+        })
     };
     let _ = unsafe { CloseClipboard() };
     r
+}
+
+/// H2: the clipboard sequence number, if the clipboard still holds a write of ours (read right after `write`;
+/// owner checked after the number, so a write by someone else in between is never taken for ours).
+pub fn our_sequence() -> Option<u32> {
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    let own = HWND(HWND_SELF.load(Ordering::SeqCst) as *mut _);
+    (!own.is_invalid() && unsafe { GetClipboardOwner() }.ok() == Some(own)).then_some(seq)
+}
+
+pub fn sequence() -> u32 {
+    unsafe { GetClipboardSequenceNumber() }
+}
+
+pub fn foreground() -> isize {
+    unsafe { GetForegroundWindow() }.0 as isize
+}
+
+/// Why a paste was not sent (H2).
+#[derive(Debug, PartialEq)]
+pub enum PasteBlock {
+    /// No window outside Toolbelt was in the foreground when the flyout opened.
+    NoTarget,
+    /// The target window didn't come back to the foreground.
+    NotFocused,
+    /// The clipboard no longer holds the item we wrote (another copy, e.g. a mail code, landed meanwhile).
+    ClipboardChanged,
+}
+
+/// Ctrl+V is sent only into the intended window and only while the clipboard still holds our write.
+pub fn paste_guard(target: isize, foreground: isize, ours: Option<u32>, now: u32) -> Result<(), PasteBlock> {
+    if target == 0 {
+        Err(PasteBlock::NoTarget)
+    } else if foreground != target {
+        Err(PasteBlock::NotFocused)
+    } else if ours != Some(now) {
+        Err(PasteBlock::ClipboardChanged)
+    } else {
+        Ok(())
+    }
 }
 
 /// MC-5: value of the "keep out of history" formats below (any data for the Exclude one, DWORD 0 for the others).
@@ -400,7 +523,7 @@ pub(super) fn read_text() -> Option<String> {
     if !open(None) {
         return None;
     }
-    let b = unsafe { get(CF_UNICODETEXT.0 as u32) };
+    let b = unsafe { get_capped(CF_UNICODETEXT.0 as u32, MAX_TEXT_BYTES, any) };
     let _ = unsafe { CloseClipboard() };
     let w: Vec<u16> = b?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
     Some(String::from_utf16_lossy(&w))

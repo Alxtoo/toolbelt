@@ -77,7 +77,7 @@ fn refresh(app: &AppHandle) {
         }
         let _ = tray.set_tooltip(Some(&tip));
         #[cfg(debug_assertions)]
-        eprintln!("tray: status {level:?}, light {light}, {}px", [16, 20, 24, 32][size]); // no tooltip: it can name a mail sender
+        crate::logln!("tray: status {level:?}, light {light}, {}px", [16, 20, 24, 32][size]); // no tooltip: it can name a mail sender
     });
 }
 
@@ -114,7 +114,7 @@ pub fn setup(app: &AppHandle) {
     std::thread::spawn(move || unsafe {
         let mut key = HKEY::default();
         if RegOpenKeyExW(HKEY_CURRENT_USER, PERSONALIZE, None, KEY_NOTIFY | KEY_QUERY_VALUE, &mut key).is_err() {
-            return eprintln!("taskbar theme: can't watch Personalize key");
+            return crate::logln!("taskbar theme: can't watch Personalize key");
         }
         // Blocks until a value under the key changes; no polling.
         while RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_LAST_SET, None, false).is_ok() {

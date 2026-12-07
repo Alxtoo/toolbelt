@@ -70,6 +70,10 @@ const COMMANDS: &[&str] = &[
     "convert_clear",
     "changelog",
     "open_url",
+    "data_info",
+    "data_export",
+    "data_open",
+    "log_frontend_error",
 ];
 
 fn main() {

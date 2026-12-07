@@ -106,7 +106,7 @@ async fn check(app: &AppHandle, notify: bool) -> UpdateStatus {
     let found = res.as_ref().ok().and_then(|u| u.as_ref().map(|u| u.version.clone()));
     match &res {
         Ok(u) => *app.state::<Updates>().pending.lock().unwrap() = u.clone(),
-        Err(e) => eprintln!("update check: {e}"),
+        Err(e) => crate::logln!("update check: {e}"),
     }
     if let (true, Some(v)) = (notify, &found) {
         let st = app.state::<Updates>();
@@ -118,7 +118,7 @@ async fn check(app: &AppHandle, notify: bool) -> UpdateStatus {
                 xml_escape(&format!("Toolbelt {v} is available"))
             );
             if let Err(e) = show_toast(app, &xml, None) {
-                eprintln!("update toast: {e}");
+                crate::logln!("update toast: {e}");
             }
         }
     }

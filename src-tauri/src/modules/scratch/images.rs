@@ -178,9 +178,9 @@ pub fn pct(s: &str, keep: &[u8]) -> String {
 }
 
 /// Markdown export: points bare image links `](<name>` at `<folder>/<file>`, where `file = copy(name)` (called once
-/// per distinct name: it copies the image and returns the file name it got).
+/// per distinct name: it copies the image and returns the file name it got). `/` in `folder` separates path segments.
 pub fn rewrite_md(text: &str, folder: &str, mut copy: impl FnMut(&str) -> Result<String, String>) -> Result<String, String> {
-    let folder = pct(folder, b"");
+    let folder = pct(folder, b"/");
     let mut out = String::with_capacity(text.len());
     let mut done = std::collections::HashMap::new();
     let mut rest = text;
@@ -411,6 +411,7 @@ mod tests {
         assert_eq!(calls, [format!("{H}.png")], "once per image");
         assert_eq!(rewrite_md("no links ](", "f", |_| unreachable!()).unwrap(), "no links ](");
         assert!(rewrite_md(&t, "f", |_| Err("missing".into())).is_err());
+        assert_eq!(rewrite_md(&format!("![]({H}.png)"), "../images", |n| Ok(n.into())).unwrap(), format!("![](../images/{H}.png)"), "data export");
         assert_eq!(pct("Notes é#1", b""), "Notes%20%C3%A9%231");
     }
 

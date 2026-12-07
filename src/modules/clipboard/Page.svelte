@@ -51,18 +51,23 @@
   $effect(() => {
     const c = sel;
     let url: string | null = null;
+    let stale = false; // M5: set by the cleanup, so a reply landing after a switch never creates a URL
     detail = { text: '', html: null, img: null };
     if (!c) return;
     (async () => {
       const [text, html] = await invoke<[string, string | null]>('clip_detail', { id: c.id });
       if (c.kind === 'image') {
         // ArrayBuffer over the IPC protocol; a number[] if IPC ever falls back to postMessage (the 0.2.0 bug): both work.
-        const buf = await invoke<ArrayBuffer | number[]>('clip_image', { id: c.id });
-        url = URL.createObjectURL(new Blob([new Uint8Array(buf)], { type: 'image/png' }));
+        const buf = await invoke<ArrayBuffer | number[]>('clip_image', { id: c.id }).catch(() => null);
+        if (stale) return;
+        if (buf) url = URL.createObjectURL(new Blob([new Uint8Array(buf)], { type: 'image/png' }));
       }
-      if (selId === c.id) detail = { text, html, img: url };
+      if (!stale) detail = { text, html, img: url };
     })();
-    return () => url && URL.revokeObjectURL(url);
+    return () => {
+      stale = true;
+      if (url) URL.revokeObjectURL(url);
+    };
   });
 
   onMount(() => {
