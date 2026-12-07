@@ -119,8 +119,9 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   Drag an image to move its Markdown; drag its corner to set `|width`. At startup an image is deleted only if no
   scratchpad/note text mentions its hash (loose match: those 64 hex chars anywhere, any case, so everything that can
   display is kept) and it is older than 24 h (protects unsaved edits); the database stays locked from reading the texts
-  to the last delete, so a save can't slip in between. Known limit: no budget on decoded pixels (a small file can still
-  be a huge image).
+  to the last delete, so a save can't slip in between. Known limits: no budget on decoded pixels (a small file can still
+  be a huge image); someone who can already write to `%APPDATA%\Toolbelt\images` can defeat the checks with hard links
+  or by swapping a file between check and read (out of scope: that is the user's own profile).
   Security: nothing typed or pasted is parsed as HTML. Raw HTML in the Markdown shows as source. Widgets build their DOM
   directly or from `markdown.ts` (markdown-it, `html: false`, links only http(s)/mailto, KaTeX `trust: false`) through
   DOMPurify. Rendered links never navigate the webview; Ctrl+click calls `open_url` (shared with About), which accepts only http(s) URLs

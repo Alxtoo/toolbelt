@@ -66,12 +66,11 @@ pub fn unique(prefix: &str) -> String {
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = path.with_file_name(unique(&format!(".{name}")));
-    let r = std::fs::File::options()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .and_then(|mut f| f.write_all(bytes).and_then(|_| f.sync_all()))
-        .and_then(|_| std::fs::rename(&tmp, path));
+    // Only a temp file this call created is ever removed.
+    let mut f = std::fs::File::options().write(true).create_new(true).open(&tmp).map_err(|e| e.to_string())?;
+    let r = f.write_all(bytes).and_then(|_| f.sync_all());
+    drop(f);
+    let r = r.and_then(|_| std::fs::rename(&tmp, path));
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -214,7 +213,15 @@ pub fn copy_into(src: &Path, name: &str, dest: &Path) -> Result<String, String> 
         let file = if n == 0 { name.to_string() } else { format!("{hash}-{n}.{ext}") };
         let r = std::fs::File::options().write(true).create_new(true).open(dest.join(&file));
         match r {
-            Ok(mut f) => return f.write_all(&bytes).map(|_| file).map_err(|e| e.to_string()),
+            Ok(mut f) => {
+                let r = f.write_all(&bytes);
+                drop(f);
+                if let Err(e) = r {
+                    let _ = std::fs::remove_file(dest.join(&file)); // we created it: don't leave a partial copy
+                    return Err(format!("{file}: {e}"));
+                }
+                return Ok(file);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 let same = std::fs::symlink_metadata(dest.join(&file)).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
                     && std::fs::read(dest.join(&file)).is_ok_and(|b| b == bytes);

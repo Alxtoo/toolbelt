@@ -63,7 +63,7 @@ fn limit_msg(retry_after: Option<&str>, reset: Option<&str>, now: u64) -> String
         .and_then(|s| s.trim().parse::<u64>().ok())
         .or_else(|| reset.and_then(|s| s.trim().parse::<u64>().ok()).map(|t| t.saturating_sub(now)));
     match wait {
-        Some(s) if s < 90 => "GitHub's rate limit is reached. Try again in a minute.".into(),
+        Some(s) if s <= 60 =>"GitHub's rate limit is reached. Try again in a minute.".into(),
         Some(s) => format!("GitHub's rate limit is reached. Try again in {} minutes.", s.div_ceil(60).min(24 * 60)),
         None => "GitHub's rate limit is reached. Try again later.".into(),
     }
@@ -172,7 +172,8 @@ mod tests {
 
     #[test]
     fn rate_limit_says_when() {
-        assert_eq!(limit_msg(Some("120"), None, 0), "GitHub's rate limit is reached. Try again in 2 minutes.");
+        assert_eq!(limit_msg(Some("75"), None, 0), "GitHub's rate limit is reached. Try again in 2 minutes.", "rounds up");
+        assert_eq!(limit_msg(Some("120"), None, 0),"GitHub's rate limit is reached. Try again in 2 minutes.");
         assert_eq!(limit_msg(None, Some("3000"), 3000 - 30 * 60 + 1), "GitHub's rate limit is reached. Try again in 30 minutes.");
         assert_eq!(limit_msg(None, Some("10"), 50), "GitHub's rate limit is reached. Try again in a minute.");
         assert_eq!(limit_msg(Some("soon"), None, 0), "GitHub's rate limit is reached. Try again later.");

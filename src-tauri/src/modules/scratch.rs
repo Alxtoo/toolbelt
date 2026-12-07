@@ -278,7 +278,14 @@ fn file_url(p: &std::path::Path) -> String {
 #[tauri::command]
 pub fn scratch_copy_rich(app: AppHandle, html: String, text: String) -> Result<(), String> {
     let dir = images::dir();
-    let html = images::rewrite_srcs(&html, |n| images::load(&dir, n).map(|_| file_url(&dir.join(n))))?;
+    let mut checked = std::collections::HashSet::new(); // each distinct image is read once, however often it's used
+    let html = images::rewrite_srcs(&html, |n| {
+        if !checked.contains(n) {
+            images::load(&dir, n)?;
+            checked.insert(n.to_string());
+        }
+        Ok(file_url(&dir.join(n)))
+    })?;
     crate::modules::clipboard::copy(&app, crate::modules::clipboard::Captured::Text { text, html: Some(cf_html(&html)) })
 }
 

@@ -147,9 +147,10 @@
     setText(h.expr);
   }
   async function copyEntry(h: Entry) {
+    // Kept for good before any await, so an auto-record firing meanwhile can't replace the row being copied.
+    if (draft?.id === h.id) draft = { ...draft, created: false };
     try {
       await navigator.clipboard.writeText(h.copy);
-      if (draft?.id === h.id) draft = { ...draft, created: false }; // copied: kept for good, never replaced as a draft
       await invoke('convert_record', { expr: h.expr, result: h.result, copy: h.copy, replace: null }); // re-run: to the top
       await loadHistory();
     } catch (err) {
