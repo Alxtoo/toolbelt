@@ -37,7 +37,7 @@
     installErr = '';
     progress = { downloaded: 0, total: null };
     try {
-      await invoke('update_install'); // the app exits and relaunches when the installer runs
+      await invoke('update_install', { version: upd?.available }); // Rust confirms this exact version before installing
     } catch (err) {
       installErr = String(err);
       progress = null;

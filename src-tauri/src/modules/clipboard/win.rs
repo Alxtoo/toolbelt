@@ -2,7 +2,7 @@
 
 use super::Captured;
 use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
@@ -279,6 +279,46 @@ pub(super) fn owner(raw: isize) -> Result<HWND, String> {
 const MARKER: PCWSTR = w!("ToolbeltPrivateMarker");
 pub type Nonce = [u8; 16];
 
+#[derive(Clone, Copy, Default)]
+pub struct PrivateWrite {
+    nonce: Nonce,
+    sequence: u32,
+}
+
+struct PrivateClipboard {
+    stopped: bool,
+    latest: Option<PrivateWrite>,
+}
+// Serializes private writes with exit/installer cleanup; queued mail effects cannot write afterwards.
+static PRIVATE_CLIPBOARD: Mutex<PrivateClipboard> = Mutex::new(PrivateClipboard { stopped: false, latest: None });
+
+pub fn shutdown_private() -> Result<(), String> {
+    let mut state = PRIVATE_CLIPBOARD.lock().unwrap();
+    state.stopped = true;
+    if let Some(write) = state.latest {
+        clear_if_ours(&write)?;
+        state.latest = None;
+    }
+    Ok(())
+}
+
+pub fn resume_private() {
+    PRIVATE_CLIPBOARD.lock().unwrap().stopped = false;
+}
+
+fn owns_write(marker: Option<&[u8]>, sequence: u32, write: &PrivateWrite) -> bool {
+    sequence == write.sequence && is_ours(marker, &write.nonce)
+}
+
+#[test]
+fn private_clear_requires_nonce_and_sequence() {
+    let write = PrivateWrite { nonce: [7; 16], sequence: 42 };
+    assert!(owns_write(Some(&write.nonce), 42, &write));
+    assert!(!owns_write(Some(&write.nonce), 43, &write), "a restored marker is not our write");
+    assert!(!owns_write(Some(&[8; 16]), 42, &write));
+    assert!(!owns_write(None, 42, &write));
+}
+
 /// True if the marker payload read from the clipboard is `nonce` (GlobalSize may round the block up).
 pub(super) fn is_ours(marker: Option<&[u8]>, nonce: &Nonce) -> bool {
     marker.is_some_and(|m| m.get(..nonce.len()) == Some(&nonce[..]))
@@ -286,9 +326,13 @@ pub(super) fn is_ours(marker: Option<&[u8]>, nonce: &Nonce) -> bool {
 
 /// Puts text that no clipboard history may keep (verification codes): Toolbelt's own skips it (CB-3,
 /// `excluded_from_history`), Windows skips it for Win+V and cloud sync. Flags go first, so a failure
-/// leaves the clipboard empty rather than holding an unflagged code. Returns the nonce stored with
-/// this write (MARKER format), for `clear_if_ours`. Nothing is written once `live()` is false.
-pub fn write_private(text: &str, live: &dyn Fn() -> bool) -> Result<Nonce, String> {
+/// leaves the clipboard empty rather than holding an unflagged code. Returns the nonce and sequence
+/// for `clear_if_ours`. Nothing is written once `live()` is false or shutdown has begun.
+pub fn write_private(text: &str, live: &dyn Fn() -> bool) -> Result<PrivateWrite, String> {
+    let mut state = PRIVATE_CLIPBOARD.lock().unwrap();
+    if state.stopped {
+        return Err("Toolbelt is exiting".into());
+    }
     use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
     let mut nonce: Nonce = [0; 16];
     unsafe { BCryptGenRandom(None, &mut nonce, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.ok().map_err(|e| e.to_string())?;
@@ -310,20 +354,25 @@ pub fn write_private(text: &str, live: &dyn Fn() -> bool) -> Result<Nonce, Strin
             .and_then(|_| set(fmt(MARKER), &nonce))
             .and_then(|_| set(CF_UNICODETEXT.0 as u32, &utf16z(text)))
     };
+    // Sample while exclusively open; a later writer cannot be mistaken for this write.
+    let write = PrivateWrite { nonce, sequence: unsafe { GetClipboardSequenceNumber() } };
+    if r.is_ok() {
+        state.latest = Some(write);
+    }
     let closed = unsafe { CloseClipboard() }.map_err(|e| e.to_string());
-    r.and(closed).map(|_| nonce)
+    r.and(closed).map(|_| write)
 }
 
-/// MC-5 expiry: empties the clipboard only if it still holds our write (same nonce in MARKER), so a
+/// MC-5 expiry: empties the clipboard only if it still holds our write (same nonce and sequence), so a
 /// later copy by the user is never wiped. Blocking (up to ~2 s if the clipboard is busy): call it off
 /// the UI thread. Ok(true) if it was cleared; Err if busy (the caller reschedules).
-pub fn clear_if_ours(nonce: &Nonce) -> Result<bool, String> {
+pub fn clear_if_ours(write: &PrivateWrite) -> Result<bool, String> {
     let hwnd = owner(HWND_SELF.load(Ordering::SeqCst))?;
     for _ in 0..5 {
         if open(Some(hwnd)) {
             // Checked while the clipboard is open: nobody can write in between.
             let r = unsafe {
-                if is_ours(get(fmt(MARKER)).as_deref(), nonce) {
+                if owns_write(get(fmt(MARKER)).as_deref(), GetClipboardSequenceNumber(), write) {
                     EmptyClipboard().map(|_| true).map_err(|e| e.to_string())
                 } else {
                     Ok(false)
