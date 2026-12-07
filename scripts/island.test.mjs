@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pick } from '../src/lib/island.ts';
+import { left, urgent } from '../src/modules/timers/types.ts';
 
 const now = 1_000_000_000;
 const timer = (id, state, due_at, label = '') => ({ id, label, due_at, kind: 'timer', created_at: 0, state, left_ms: null });
@@ -24,4 +25,28 @@ test('stale or idle things are skipped', () => {
   assert.equal(pick([timer(1, 'paused', now + 5_000)], [], null, now), null, 'paused timer');
   assert.equal(pick([], [], { ...song, playing: false }, now), null, 'paused track');
   assert.equal(pick([], [], { ...song, title: '' }, now).short, 'YTM', 'no title: the app');
+});
+
+test('duration countdown and priority ignore wall-clock changes', (t) => {
+  t.mock.method(performance, 'now', () => 1000);
+  const duration = { ...timer(1, 'active', now + 30_000), remaining_ms: 30_000, elapsed_due: performance.now() + 30_000 };
+  assert.equal(pick([duration], [], null, now + 3_600_000).short, '0:30');
+  assert.equal(pick([duration], [], null, now - 3_600_000).short, '0:30');
+  const alarm = { ...timer(2, 'active', now + 10_000), kind: 'alarm' };
+  assert.equal(pick([duration, alarm], [], null, now).key, 'timer:2');
+  assert.equal(pick([duration, alarm], [], null, now - 3_600_000).key, 'timer:1');
+});
+
+test('duration display uses elapsed time; alarms and paused timers keep their semantics', (t) => {
+  let elapsed = 1000;
+  t.mock.method(performance, 'now', () => elapsed);
+  const duration = { ...timer(1, 'active', 70_000), elapsed_due: 71_000 };
+  assert.equal(left(duration, 3_600_000), '1:10');
+  assert.equal(left(duration, -3_600_000), '1:10');
+  assert.equal(urgent(duration, 3_600_000), false);
+  elapsed += 15_000;
+  assert.equal(left(duration, -3_600_000), '0:55');
+  assert.equal(urgent(duration, -3_600_000), true);
+  assert.equal(left({ ...duration, state: 'paused', left_ms: 20_000 }, 3_600_000), '0:20');
+  assert.equal(left({ ...duration, kind: 'alarm' }, 60_000), '0:10');
 });

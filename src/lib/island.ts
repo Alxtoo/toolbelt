@@ -30,9 +30,11 @@ export function pick(timers: Timer[], codes: Code[], np: NowPlaying | null, now:
   if (fired) return { kind: 'alarm', key: `alarm:${fired.id}`, view: 'timers', short: label(fired), long: `${label(fired)} · done` };
   const code = codes.find((c) => c.code !== '' && now - c.at < TTL_MS);
   if (code) return { kind: 'code', key: `code:${code.at}`, view: 'mail', short: 'Code', long: `Code · ${code.sender}` };
-  const next = timers.filter((t) => t.state === 'active').sort((a, b) => a.due_at - b.due_at)[0];
+  const elapsed = performance.now();
+  const remaining = (t: Timer) => t.kind === 'timer' && t.elapsed_due !== undefined ? t.elapsed_due - elapsed : t.due_at - now;
+  const next = timers.filter((t) => t.state === 'active').sort((a, b) => remaining(a) - remaining(b))[0];
   if (next) {
-    const left = countdown(next.due_at - now);
+    const left = countdown(remaining(next));
     return { kind: 'timer', key: `timer:${next.id}`, view: 'timers', short: left, long: `${label(next)} · ${left}` };
   }
   if (np?.playing && (np.title || np.app)) {
