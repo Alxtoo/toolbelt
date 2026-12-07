@@ -1,6 +1,7 @@
 pub mod awake;
 pub mod clipboard;
 pub mod colors;
+pub mod convert;
 pub mod mail;
 pub mod media;
 pub mod ocr;

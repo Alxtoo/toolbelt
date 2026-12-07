@@ -1,6 +1,6 @@
 # Toolbelt
 
-A small Windows 11 tray app that gathers everyday micro-tools in one place: a clipboard manager, Gmail verification codes, timers and alarms, now-playing media, keep-awake, a scratchpad, screenshot OCR, a color picker and a unit / time-zone converter. Everything stays local; the only network connections are to your Gmail account (only if you set it up) and to github.com to check for updates (can be turned off in Settings).
+A small Windows 11 tray app that gathers everyday micro-tools in one place: a clipboard manager, Gmail verification codes, timers and alarms, now-playing media, keep-awake, a scratchpad, screenshot OCR, a color picker and a unit / time-zone converter. Everything stays local; the only network connections are to your Gmail account (only if you set it up), to github.com to check for updates (can be turned off in Settings) and to api.github.com for the changelog on the About page (fetched when you open it, or only on request when update checks are off).
 
 ## Install
 
@@ -29,7 +29,8 @@ The installer isn't signed yet, so Windows SmartScreen shows a warning on the fi
 - **Media:** the Media page lists every player that reports to Windows (browser tabs, Spotify, …), each with its own controls. Click or drag the progress bar to seek (apps like Spotify or YouTube Music; browser tabs keep a read-only bar).
 - **Colors:** click a swatch to edit it (hex, RGB, HSL) and save it to your palette with a name.
 - **Scratchpad:** "Save as note" keeps a copy of the scratchpad in a list of notes you can reopen, rename, copy and delete.
-- **Convert:** type `10 km to mi`, `72f in c`, `1.5 GB to MiB`, `14:30 paris to tokyo` or `now in tokyo` on the Convert page, or straight into the panel's search box: the result shows on top, `Enter` copies it. The page's Reference lists every unit, alias and time-zone name.
+- **Convert:** type `10 km to mi`, `72f in c`, `1.5 GB to MiB`, `14:30 paris to tokyo` or `now in tokyo` on the Convert page, or straight into the panel's search box: the result shows on top, `Enter` copies it. On the page, suggestions complete units and cities as you type (`↑` `↓` to pick, `Enter` or `Tab` to insert, `Shift+Enter` always copies), and past conversions stay in a history you can reload, copy or delete. The Reference on the About page lists every unit, alias and time-zone name.
+- **About:** version, the changelog from GitHub, your hotkeys and the converter reference.
 - **Updates:** Toolbelt checks GitHub once a day and shows a notification when a new version is out. Install it from Settings → Updates; nothing is installed without your click.
 - **Appearance:** Settings → Appearance switches between Subtle and Bold at once. On Windows 11 the windows use the system glass (Acrylic / Mica), unless "Transparency effects" is off.
 - **Layout:** collapse the sidebar with the button at its bottom; drag the column dividers to resize panes (double-click resets).

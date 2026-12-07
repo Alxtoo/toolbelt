@@ -1,3 +1,4 @@
+mod about;
 mod config;
 mod modules;
 mod tray;
@@ -480,6 +481,7 @@ pub fn run() {
         .manage(Db(Mutex::new(conn)))
         .manage(tray::TrayStatus::default())
         .manage(modules::awake::Awake::default())
+        .manage(about::Changelog::default())
         .manage(AppState {
             config: Mutex::new(cfg),
             prev_foreground: AtomicIsize::new(0),
@@ -553,6 +555,12 @@ pub fn run() {
             updates::update_status,
             updates::update_check,
             updates::update_install,
+            modules::convert::convert_history,
+            modules::convert::convert_record,
+            modules::convert::convert_delete,
+            modules::convert::convert_clear,
+            about::changelog,
+            about::open_url,
         ])
         .setup(|app| {
             // Windows created on a monitor with another scale than the one their size was computed for
@@ -580,6 +588,7 @@ pub fn run() {
             modules::media::setup(app.handle());
             modules::scratch::setup(app.handle());
             modules::colors::setup(app.handle());
+            modules::convert::setup(app.handle());
             updates::setup(app.handle());
             Ok(())
         })

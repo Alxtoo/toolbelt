@@ -175,7 +175,7 @@
     </div>
   </form>
   {#if upd}
-    <section class="settings">
+    <section class="settings" id="updates">
       <h3>Updates</h3>
       <div class="state">
         Toolbelt {upd.current}

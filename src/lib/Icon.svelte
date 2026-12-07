@@ -14,6 +14,7 @@
   import Files from '@lucide/svelte/icons/files';
   import Folder from '@lucide/svelte/icons/folder';
   import Image from '@lucide/svelte/icons/image';
+  import Info from '@lucide/svelte/icons/info';
   import KeyRound from '@lucide/svelte/icons/key-round';
   import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
   import Mail from '@lucide/svelte/icons/mail';
@@ -76,6 +77,7 @@
     note: FileText,
     alarm: AlarmClock,
     book: BookOpen,
+    info: Info,
   };
   let { name, size = 14 }: { name: keyof typeof icons; size?: number } = $props();
   const Glyph = $derived(icons[name]);

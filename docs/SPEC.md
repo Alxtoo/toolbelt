@@ -8,7 +8,7 @@ Local-only, starts fast, ~0% CPU idle. UI language: English.
 - **Tauri 2** (Rust core) + **Svelte 5 + TypeScript + Vite** frontend, **pnpm**.
 - SQLite via `rusqlite` (bundled) for persisted data. Config: TOML in `%APPDATA%\Toolbelt\config.toml`.
 - CSP keeps `connect-src ipc: http://ipc.localhost` (Tauri's IPC protocol). Without it the WebView blocks IPC, Tauri falls back to postMessage, and raw binary responses (clipboard images) arrive as number arrays: the 0.2.0 broken image preview.
-- Per-user UI conveniences (sidebar collapsed, pane widths, Convert reference open) live in the WebView's localStorage, read and written inside try/catch; losing them only resets the layout.
+- Per-user UI conveniences (sidebar collapsed, pane widths) live in the WebView's localStorage, read and written inside try/catch; losing them only resets the layout.
 - Secrets (later: Gmail) in Windows Credential Manager via `keyring`. Never in config, DB or logs.
 - Target: Windows 11 only for v1.
 
@@ -90,12 +90,32 @@ other animations ≤ 120 ms.
 
 ### Non-functional
 - **NF-1** Idle CPU ≈ 0%; target RAM < 120 MB total (WebView2 included). Animations (beam, progress) never run in a hidden or minimized window.
-- **NF-2** No telemetry. Network only to the configured mail server (M3) and to github.com for update checks/downloads (UP-1, can be turned off). OCR and the converter run locally.
+- **NF-2** No telemetry. Network only to the configured mail server (M3), to github.com for update checks/downloads (UP-1, can be turned off) and to api.github.com for the About page's changelog (AB-1). OCR and the converter run locally.
 
 ### Updates & utilities (v0.2, 2026-12-06)
 - **UP-1** Auto-update via tauri-plugin-updater from the GitHub release's `latest.json` (minisign-signed; public key in `tauri.conf.json`, private key never in the repo). `check_updates` (default on): check 15 s after start, then every 24 h; a newer version gives one toast per version per run ("Toolbelt <v> is available"). Settings → Updates: current version, Check now, "Install <v> and restart" (download progress, passive NSIS install, relaunch), readable errors (offline, no release manifest yet, bad signature). Never installs without a click.
-- **CV-2** (v0.3) The Convert page has a collapsible Reference: the syntax forms, every unit category with its units and aliases and a clickable example, and the time-zone forms with the alias list, all generated from `convert.ts`'s own tables (a test checks each listed spelling parses). Units containing a keyword parse (`2 sq in to cm2`).
+- **CV-2** (v0.3; on the About page since v0.5, the Convert page links to it) The converter Reference: the syntax forms, every unit category with its units and aliases and a clickable example, and the time-zone forms with the alias list, all generated from `convert.ts`'s own tables (a test checks each listed spelling parses). Units containing a keyword parse (`2 sq in to cm2`).
 - **CV-1** Converter (`convert`, frontend-only, no network): `<number> <unit> to|in <unit>` for length, mass, temperature, volume, speed, area, data (KB = 1000 B, KiB = 1024 B; case-insensitive, so `mb` is a megabyte, bits are `mbit`) and duration; time zones `14:30 paris to tokyo`, `9am new york in london`, `now in tokyo` (IANA names and their cities, UTC±N, common abbreviations mapped to DST-aware zones). No currency. "Convert" page; in the flyout, a search that parses shows one green "= result" row on top (Enter/click copies it as a normal copy).
+- **CV-3** (v0.5) Convert autocomplete: as you type, a list under the input (ARIA combobox + listbox) suggests units and their
+  aliases (`k` -> km, kg, km/h, KB, K…) and time-zone / city names, ranked by a built-in "commonly used" weight plus how often the
+  unit or zone appears in the history (CV-4). Context-aware: after a number any unit; after `to`/`in` only units of the source's
+  dimension (or cities after a time); after a complete source `to <unit>` / `to <city>` (`in <city>` after `now`). An empty input
+  offers templates (`<n> <unit> to <unit>`, `<time> <city> to <city>`, `now in <city>`); inserting one, or accepting a suggestion,
+  selects the next `<placeholder>`, and Tab also jumps to it. The top suggestion shows as ghost text. No list once the input
+  converts. Keys: ↑/↓ select (↓ reopens), Enter or Tab insert while the list is open, Enter copies when it's closed, Shift+Enter
+  always copies, Esc closes the list; a click inserts. Logic: `suggest`, `applySuggestion`, `usage` in `convert.ts` (tested).
+  The example buttons are gone.
+- **CV-4** (v0.5) Convert history: `convert_history` table (expression, result as shown, copied text, time, uses). Recorded when a
+  result is copied (Enter, Shift+Enter, Copy) and when a valid result stays unchanged for 2 s; a later record of the same draft
+  (same first token, e.g. `10 km to m` -> `10 km to mi`) replaces the row the auto-record created, a copy keeps it. Re-running an
+  expression moves it to the top (uses + 1); last 200 kept. The page lists it: click loads, copy, delete, Clear all (click twice).
+- **AB-1** (v0.5) About page (sidebar, above Settings): version and a link to Settings → Updates; the changelog: GitHub's releases
+  API (`/repos/Alxtoo/toolbelt/releases?per_page=20`) fetched in Rust with reqwest (the updater's, no new crates), User-Agent
+  `Toolbelt`, 10 s timeout, cached in memory for the run, only when the page opens, and only on a "Load changelog" click when
+  update checks are off. Release notes are untrusted Markdown: `marked` then DOMPurify with a tag allowlist, `href`/`title` only,
+  https-only links, no images (alt text kept). Links never navigate the WebView: `open_url` (Rust, `ShellExecuteW`) opens
+  absolute https URLs without credentials in the default browser; no opener plugin or extra capability. Also the hotkeys (from
+  the settings) and the converter Reference (CV-2). Loading shows `.shimmer` placeholders.
 - **HK-1** Hotkey errors name the hotkey and its purpose and say why: not a valid hotkey, already used by another app, or the same as another Toolbelt hotkey. Saving re-registers only changed hotkeys (rollback on failure); startup failures show next to the field.
 - **UI-1** (v0.3) The main window's sidebar collapses to an icon-only rail (tooltips and labels for screen readers) and expands back; the state survives restarts (localStorage).
 - **UI-3** (v0.4) Settings → Appearance: Subtle | Bold, `theme` in config.toml (default `"subtle"`, unknown values read as it).
