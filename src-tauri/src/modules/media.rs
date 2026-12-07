@@ -1,7 +1,7 @@
 //! Media now-playing (M4): Windows SMTC (GlobalSystemMediaTransportControls), event-driven, no polling.
 
 use crate::AppState;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
@@ -24,7 +24,7 @@ pub struct Media {
     covers: Mutex<HashMap<String, (String, Option<String>)>>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct NowPlaying {
     /// Stable session id: the source app id, plus `#2`, `#3`… for further sessions of the same app.
     id: String,
@@ -45,7 +45,7 @@ pub struct NowPlaying {
 }
 
 /// Milliseconds; the frontend extrapolates `position` from `updated_at` (Unix ms, 0 = unknown) while playing.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Timeline {
     position: i64,
     duration: i64,
@@ -313,9 +313,19 @@ fn resubscribe(app: &AppHandle) {
     emit(app, None);
 }
 
+/// Test-only: an isolated instance (`config::isolated`) never reads Windows' sessions; it shows the ones listed in
+/// `<TOOLBELT_DATA_DIR>/fake-media.json` (a JSON array of `NowPlaying`, current first), or none.
+fn fake() -> Option<Vec<NowPlaying>> {
+    let dir = crate::config::isolated_dir()?;
+    let list = std::fs::read_to_string(dir.join("fake-media.json")).ok().and_then(|s| {
+        serde_json::from_str(&s).map_err(|e| eprintln!("media: fake-media.json: {e}")).ok()
+    });
+    Some(list.unwrap_or_default())
+}
+
 pub fn setup(app: &AppHandle) {
     app.manage(Media::default());
-    if !app.state::<AppState>().config.lock().unwrap().enabled("media") {
+    if crate::config::isolated() || !app.state::<AppState>().config.lock().unwrap().enabled("media") {
         return;
     }
     let app = app.clone();
@@ -362,12 +372,18 @@ fn control(app: &AppHandle, f: impl Fn(&Session) -> windows::core::Result<bool>)
 /// None when no media session exists (or the module is off).
 #[tauri::command]
 pub async fn media_state(app: AppHandle) -> R<Option<NowPlaying>> {
+    if let Some(f) = fake() {
+        return Ok(f.into_iter().next());
+    }
     snapshot(&app, None)
 }
 
 /// Every media session, the current one first.
 #[tauri::command]
 pub async fn media_sessions(app: AppHandle) -> R<Vec<NowPlaying>> {
+    if let Some(f) = fake() {
+        return Ok(f);
+    }
     Ok(snapshot_all(&app, None))
 }
 

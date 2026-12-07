@@ -55,6 +55,9 @@ fn set(app: &AppHandle, f: impl FnOnce(&mut UpdateStatus)) -> UpdateStatus {
 
 /// Checks once. `notify`: toast a newly found version (once per version per run).
 async fn check(app: &AppHandle, notify: bool) -> UpdateStatus {
+    if crate::config::isolated() {
+        return set(app, |s| s.error = Some("Update checks are off in an isolated test instance.".into()));
+    }
     set(app, |s| s.checking = true);
     let res = match app.updater() {
         Ok(u) => u.check().await,
