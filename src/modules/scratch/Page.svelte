@@ -117,7 +117,7 @@
   }
 </script>
 
-<div class="page" style:grid-template-columns="{listW}px auto minmax(0, 1fr)">
+<div class="page" style:grid-template-columns="minmax(0, {listW}px) auto minmax(240px, 1fr)">
   <nav aria-label="Notes" use:edges>
     <button class="item" class:sel={open === null} onclick={() => (open = null)}>
       <Icon name="notebook" /><span class="grow">Scratchpad</span>

@@ -117,7 +117,7 @@
 
 <svelte:window {onkeydown} />
 
-<div class="page" style:grid-template-columns="{navW}px auto minmax(0, 1fr) auto {asideW}px">
+<div class="page" style:grid-template-columns="minmax(0, {navW}px) auto minmax(220px, 1fr) auto minmax(0, {asideW}px)">
   <nav use:edges>
     <button class:active={filter === 'recent'} onclick={() => (filter = 'recent')}>
       <Icon name="clock" /> <span class="grow">Recent</span> <span class="muted">{counts.recent}</span>
@@ -224,8 +224,13 @@
   .coll:hover .tool { opacity: 1; }
   .name { margin: 2px 0; padding: 4px 8px; }
 
-  .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 10px; gap: 8px; }
+  .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 10px; gap: 8px; container-type: inline-size; }
   .thead, .row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 100px; align-items: center; gap: 8px; }
+  /* A narrow list (small window, wide side panels) keeps title and date; the icon already shows the type. */
+  @container (max-width: 320px) {
+    .thead, .row { grid-template-columns: minmax(0, 1fr) auto; }
+    .c-type { display: none; }
+  }
   .thead { padding: 0 10px; font-size: 11px; color: var(--muted); }
   .thead button { text-align: left; padding: 2px 0; color: var(--muted); }
   .tbody { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
@@ -236,6 +241,7 @@
   .row:hover { background: var(--card-hover); }
   .row.sel { background: var(--card-sel); }
   .c-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .c-title :global(svg) { flex-shrink: 0; }
   .pin { color: var(--amber); display: inline-flex; }
 
   aside { min-width: 0; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }

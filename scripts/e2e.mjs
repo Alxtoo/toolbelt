@@ -269,6 +269,10 @@ for (const el of document.body.querySelectorAll('*')) {
   if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 1 && !el.matches(MAY_SCROLL)) {
     fail.push('horizontal scrollbar (' + el.scrollWidth + ' > ' + el.clientWidth + '): ' + desc(el));
   }
+  // A list or text field squeezed to nothing fits the window but can't be used.
+  if (r.width < 40 && el.matches('[role=listbox], select, textarea, .cm-editor, input:not([type=checkbox], [type=radio], [type=range], [type=color])')) {
+    fail.push('squeezed to ' + Math.round(r.width) + ' px: ' + desc(el));
+  }
   // Text cut without an ellipsis: not a failure, listed for review.
   if ((cs.overflowX === 'hidden' || cs.overflowX === 'clip') && cs.textOverflow !== 'ellipsis' && el.scrollWidth > el.clientWidth + 1 &&
       [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && warn.length < 8) {
@@ -364,6 +368,7 @@ async function main() {
     await waitFor('both windows', async () => (await wd('GET', S('/window/handles'))).length === 2 && (await wd('GET', S('/url'))).startsWith('http'), 30_000);
     let win = await windows();
     await use(win.main);
+    await waitFor('the app', () => exec('return document.readyState === "complete" && !!window.__TAURI_INTERNALS__'));
 
     // Isolation first: this is the seeded config, mail never started, Gmail account commands refused.
     const st = await invoke('get_settings');
