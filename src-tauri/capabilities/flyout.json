@@ -1,0 +1,37 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "flyout",
+  "description": "Only commands used by the flyout UI",
+  "windows": [
+    "flyout"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-is-visible",
+    "core:window:allow-is-minimized",
+    "allow-get-settings",
+    "allow-open-main",
+    "allow-hide-flyout",
+    "allow-clip-list",
+    "allow-clip-delete",
+    "allow-clip-pin",
+    "allow-clip-paste",
+    "allow-timer-list",
+    "allow-timer-add",
+    "allow-timer-create",
+    "allow-timer-cancel",
+    "allow-timer-dismiss",
+    "allow-mail-status",
+    "allow-mail-copy",
+    "allow-media-state",
+    "allow-media-play-pause",
+    "allow-media-next",
+    "allow-media-prev",
+    "allow-media-seek",
+    "allow-awake-get",
+    "allow-awake-set",
+    "allow-ocr-start",
+    "allow-color-start"
+  ]
+}

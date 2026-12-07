@@ -53,6 +53,7 @@
   },
   "plugins": {
     "updater": {
+      "requireSignedVersion": true,
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY5NDEyRUI5RjUwRDBENkYKUldSdkRRMzF1UzVCYVNwbk9vbzl6OEZPdU5kU0xtR1NxK1hCbEZlbDUzVzVRR0FqdDNlR3hVRWsK",
       "endpoints": ["https://github.com/Alxtoo/toolbelt/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }

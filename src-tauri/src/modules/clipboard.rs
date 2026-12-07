@@ -2,7 +2,7 @@
 
 mod win;
 
-pub use win::{clear_if_ours, write, write_private, Nonce};
+pub use win::{clear_if_ours, resume_private, shutdown_private, write, write_private, PrivateWrite};
 
 use crate::{AppState, Db};
 use rusqlite::{params, Connection, OptionalExtension};

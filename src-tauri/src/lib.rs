@@ -81,13 +81,17 @@ fn target_monitor(app: &AppHandle) -> Option<Monitor> {
 }
 
 pub fn show_flyout(app: &AppHandle) {
+    show_flyout_on(app, target_monitor(app));
+}
+
+fn show_flyout_on(app: &AppHandle, monitor: Option<Monitor>) {
     let Some(w) = app.get_webview_window("flyout") else { return };
     let fg = foreign_foreground();
     if fg != 0 {
         app.state::<AppState>().prev_foreground.store(fg, Ordering::SeqCst);
     }
     // Bottom-right of the work area, i.e. just above the tray on a bottom taskbar.
-    if let Some(m) = target_monitor(app) {
+    if let Some(m) = monitor {
         place_flyout(&w, &m);
     }
     let _ = w.show();
@@ -125,7 +129,7 @@ pub fn open_main_view(app: &AppHandle, view: Option<&str>) {
 fn on_tray_click(app: &AppHandle, e: TrayIconEvent) {
     let st = app.state::<AppState>();
     match e {
-        TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => {
+        TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, position, .. } => {
             // Windows sends Up after DoubleClick too; that one belongs to the double-click.
             if since(&st.last_double_click) < Duration::from_millis(400) {
                 return;
@@ -136,11 +140,13 @@ fn on_tray_click(app: &AppHandle, e: TrayIconEvent) {
             let gen = st.click_gen.fetch_add(1, Ordering::SeqCst) + 1;
             // Wait briefly so a double-click can cancel the single-click action (no flyout flash).
             let delay = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() }.min(300) as u64;
+            let monitor = capture_click_monitor(position, |p| app.monitor_from_point(p.x, p.y).ok().flatten())
+                .or_else(|| app.primary_monitor().ok().flatten());
             let app = app.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(delay));
                 if app.state::<AppState>().click_gen.load(Ordering::SeqCst) == gen {
-                    if was_open { hide_flyout_now(&app) } else { show_flyout(&app) }
+                    if was_open { hide_flyout_now(&app) } else { show_flyout_on(&app, monitor) }
                 }
             });
         }
@@ -151,6 +157,11 @@ fn on_tray_click(app: &AppHandle, e: TrayIconEvent) {
         }
         _ => {}
     }
+}
+
+// Resolve at receipt, using the event position; delayed work never samples the cursor again.
+fn capture_click_monitor<T>(position: PhysicalPosition<f64>, resolve: impl FnOnce(PhysicalPosition<f64>) -> Option<T>) -> Option<T> {
+    resolve(position)
 }
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -276,19 +287,17 @@ fn swap_hotkeys(app: &AppHandle, off: &[&Hotkey], on: &[&Hotkey]) -> Result<(), 
     Ok(())
 }
 
+fn hotkey_action(c: &Config, sc: &Shortcut) -> Option<&'static str> {
+    hotkeys(c).into_iter().find(|h| h.keys.parse::<Shortcut>().is_ok_and(|s| s.id() == sc.id())).map(|h| h.field)
+}
+
 fn on_hotkey(app: &AppHandle, sc: &Shortcut) {
-    let st = app.state::<AppState>();
-    let (ocr, color) = {
-        let c = st.config.lock().unwrap();
-        (c.ocr_hotkey.clone(), c.color_hotkey.clone())
-    };
-    let is = |h: &str| h.parse::<Shortcut>().is_ok_and(|s| s.id() == sc.id());
-    if is(&ocr) {
-        modules::ocr::start(app)
-    } else if is(&color) {
-        modules::colors::start(app)
-    } else {
-        show_flyout(app)
+    let action = hotkey_action(&app.state::<AppState>().config.lock().unwrap(), sc);
+    match action {
+        Some("ocr_hotkey") => modules::ocr::start(app),
+        Some("color_hotkey") => modules::colors::start(app),
+        Some("hotkey") => show_flyout(app),
+        _ => {},
     }
 }
 
@@ -629,13 +638,49 @@ pub fn run() {
             }
             _ => {}
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Toolbelt");
+        .build(tauri::generate_context!())
+        .expect("error while building Toolbelt")
+        .run(|_, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if let Err(e) = modules::clipboard::shutdown_private() {
+                    api.prevent_exit();
+                    modules::clipboard::resume_private();
+                    eprintln!("private clipboard cleanup: {e}");
+                }
+            } else if matches!(event, tauri::RunEvent::Exit) {
+                let _ = modules::clipboard::shutdown_private();
+            }
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabled_capture_hotkeys_do_not_intercept_flyout() {
+        for field in ["ocr", "colors"] {
+            let mut c = Config::default();
+            c.modules.insert(field.into(), false);
+            c.hotkey = if field == "ocr" { c.ocr_hotkey.clone() } else { c.color_hotkey.clone() };
+            assert!(check_hotkeys(&hotkeys(&c)).is_empty());
+            assert_eq!(hotkey_action(&c, &c.hotkey.parse().unwrap()), Some("hotkey"));
+        }
+        let c = Config::default();
+        for h in hotkeys(&c) {
+            assert_eq!(hotkey_action(&c, &h.keys.parse().unwrap()), Some(h.field));
+        }
+        assert_eq!(hotkey_action(&c, &"Ctrl+Alt+9".parse().unwrap()), None);
+    }
+
+    #[test]
+    fn delayed_tray_action_keeps_the_click_monitor() {
+        let cursor = std::cell::Cell::new(PhysicalPosition::new(-100.0, 100.0));
+        let captured = capture_click_monitor(cursor.get(), |p| Some(if p.x < 0.0 { "left" } else { "right" }));
+        cursor.set(PhysicalPosition::new(2000.0, 100.0));
+        assert_eq!(captured, Some("left"));
+        assert_eq!(capture_click_monitor(cursor.get(), |_| None::<()>), None);
+    }
 
     #[test]
     fn flyout_rect_is_logical_and_clamped() {

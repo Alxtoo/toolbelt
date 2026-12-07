@@ -12,7 +12,7 @@ use crate::AppState;
 use async_imap::Session;
 use futures_util::StreamExt;
 use serde::Serialize;
-use crate::modules::clipboard::Nonce;
+use crate::modules::clipboard::PrivateWrite;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{mpsc, Arc, Mutex};
@@ -99,7 +99,7 @@ pub enum Effect {
     Refresh,
     /// Expiry: clear the clipboard if it still holds this write (`attempt`: retries so far while busy).
     /// No generation: it only removes a code.
-    Clear { nonce: Nonce, attempt: u32 },
+    Clear { nonce: PrivateWrite, attempt: u32 },
     /// Answered once every effect queued before it ran (forget/replace wait on it).
     Barrier(tokio::sync::oneshot::Sender<()>),
 }
@@ -442,7 +442,7 @@ fn start(app: &AppHandle, g: &mut Inner, email: String, password: Zeroizing<Stri
 fn act(app: &AppHandle, cur: &AtomicU64, e: Effect) {
     match e {
         Effect::Publish { gen, code, sender, expires_ms, deadline } => {
-            let live = || cur.load(SeqCst) == gen;
+            let live = || copy_is_live(deadline, Instant::now(), cur.load(SeqCst) == gen);
             let copied = copy_private(app, &code, deadline, &live);
             if let Err(e) = &copied {
                 eprintln!("mail: auto-copy failed: {e}");
@@ -489,9 +489,22 @@ fn later(app: &AppHandle, at: Instant, e: Effect) {
 
 /// MC-5: copies out of clipboard history; at `deadline` the clipboard is cleared if it still holds this write.
 fn copy_private(app: &AppHandle, code: &str, deadline: Instant, live: &dyn Fn() -> bool) -> Result<(), String> {
-    let nonce = crate::modules::clipboard::write_private(code, live)?;
+    let nonce = crate::modules::clipboard::write_private(code, &|| copy_is_live(deadline, Instant::now(), live()))?;
     later(app, deadline, Effect::Clear { nonce, attempt: 0 });
     Ok(())
+}
+
+fn copy_is_live(deadline: Instant, now: Instant, session_live: bool) -> bool {
+    session_live && now < deadline
+}
+
+#[test]
+fn queued_copies_recheck_the_deadline_and_session() {
+    let now = Instant::now();
+    assert!(copy_is_live(now + Duration::from_secs(1), now, true));
+    assert!(!copy_is_live(now, now, true));
+    assert!(!copy_is_live(now, now + Duration::from_secs(1), true));
+    assert!(!copy_is_live(now + Duration::from_secs(1), now, false));
 }
 
 fn on_code(app: &AppHandle, gen: u64, code: String, sender: String) {
@@ -1071,7 +1084,7 @@ mod tests {
         tx.send(Effect::Copy { gen: 0, code: Zeroizing::new("stale".into()), deadline: Instant::now(), reply }).unwrap();
         tx.send(publish(1, "current")).unwrap();
         tx.send(Effect::Refresh).unwrap();
-        tx.send(Effect::Clear { nonce: [1; 16], attempt: 0 }).unwrap();
+        tx.send(Effect::Clear { nonce: PrivateWrite::default(), attempt: 0 }).unwrap();
         tx.send(publish(1, "forgotten before it ran")).unwrap();
         drop(tx);
         let mut ran = vec![];
