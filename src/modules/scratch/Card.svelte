@@ -4,6 +4,7 @@
   // The page edits with the live Markdown editor (editor.ts, loaded on demand); the Overview card stays a plain
   // textarea over the same Markdown.
   import type { Editor } from './editor';
+  import { needsRenderer } from './syntax';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
@@ -48,7 +49,9 @@
 
   async function startEditor(t: string) {
     try {
-      const { createEditor } = await import('./editor');
+      // The renderer chunk (math, tables) in parallel with the editor, only when the text needs it (SP-3).
+      const [{ createEditor, preload }] = await Promise.all([import('./editor'), needsRenderer(t) && import('./markdown')]);
+      await preload(t);
       if (gone || !host) return;
       ed = createEditor(host, t, {
         label: id === null ? 'Scratchpad' : 'Note',

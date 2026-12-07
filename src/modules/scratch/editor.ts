@@ -12,12 +12,32 @@ import { invoke } from '@tauri-apps/api/core';
 import DOMPurify from 'dompurify';
 import TurndownService from 'turndown';
 import { pending, release, reserve, spanOf } from './pending';
-import { closeDollar, closesBlockMath, imageUrl, IMAGE_NAME, isBlockMathOpen, isWebUrl, render, renderMath, splitAlt } from './markdown';
+import { closeDollar, closesBlockMath, imageUrl, IMAGE_NAME, isBlockMathOpen, isWebUrl, needsRenderer, splitAlt } from './syntax';
 
 const MAX_IMAGE = 20 * 1024 * 1024; // the Rust side checks too
 const IMAGE_SRC = /^!\[([^\]\n]*)\]\(\s*([^\s)]+)\s*\)/;
 
 const safe = (html: string) => DOMPurify.sanitize(html);
+
+// The renderer (KaTeX, markdown-it: the `markdown` chunk) loads only for a note with math or a table, or once one is
+// typed (SP-3). Until it is there a widget shows its source.
+type Renderer = typeof import('./markdown');
+let renderer: Renderer | undefined;
+let loading: Promise<Renderer> | undefined;
+const loadRenderer = () => (loading ??= import('./markdown').then((m) => (renderer = m)));
+
+/** Loads the renderer first if this text needs it, so a note with math opens with its formulas drawn. */
+export const preload = async (text: string) => void (needsRenderer(text) && (await loadRenderer()));
+
+/** Fills a widget with rendered HTML, now or once the renderer has loaded. */
+function fill(view: EditorView, el: HTMLElement, source: string, html: (r: Renderer) => string) {
+  if (renderer) return void (el.innerHTML = safe(html(renderer)));
+  el.textContent = source;
+  loadRenderer().then(
+    (r) => ((el.innerHTML = safe(html(r))), view.requestMeasure()),
+    (e) => view.state.facet(report)(`Math and tables failed to load: ${e}`),
+  );
+}
 
 // ---------- parsing: $inline$ and $$block$$ math (same rules as markdown.ts) ----------
 
@@ -116,7 +136,7 @@ class MathWidget extends WidgetType {
   toDOM(view: EditorView) {
     const el = document.createElement(this.display ? 'div' : 'span');
     el.className = this.display ? 'cm-tb-math cm-tb-math-block' : 'cm-tb-math';
-    el.innerHTML = safe(renderMath(this.tex.trim() || '\\square', this.display));
+    fill(view, el, this.tex, (r) => r.renderMath(this.tex.trim() || '\\square', this.display));
     if (!this.preview) {
       el.title = 'Click to edit';
       // Click: put the caret inside the formula, which shows its source.
@@ -241,7 +261,7 @@ class TableWidget extends WidgetType {
   toDOM(view: EditorView) {
     const el = document.createElement('div');
     el.className = 'cm-tb-table';
-    el.innerHTML = safe(render(this.src));
+    fill(view, el, this.src, (r) => r.render(this.src));
     el.addEventListener('click', (e) => linkClick(view, e));
     el.addEventListener('mousedown', (e) => {
       if (linkClick(view, e)) return;
