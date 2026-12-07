@@ -4,7 +4,9 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(test)]
+use std::path::Path;
 use std::sync::Mutex;
 
 const MAX_FILE: u64 = 1024 * 1024;
@@ -208,8 +210,8 @@ mod tests {
     fn civil_dates() {
         assert_eq!(civil(0), [1970, 1, 1, 0, 0, 0]);
         assert_eq!(civil(951_782_400), [2000, 2, 29, 0, 0, 0], "leap day");
-        assert_eq!(civil(1_796_655_045), [2026, 12, 7, 15, 30, 45]);
-        assert_eq!(stamp(1_796_655_045), "20261207-153045");
+        assert_eq!(civil(1_796_657_445), [2026, 12, 7, 15, 30, 45]);
+        assert_eq!(stamp(1_796_657_445), "20261207-153045");
     }
 
     #[test]

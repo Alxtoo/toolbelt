@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 const README: &str = "Toolbelt data export
@@ -134,7 +134,8 @@ pub struct Sources<'a> {
     pub images: &'a Path,
 }
 
-/// Exports into a new folder `Toolbelt export <stamp>` in `parent` (built as `….partial`, renamed when complete).
+/// Exports into a new folder `Toolbelt export <stamp>` in `parent` (built as `….partial`, renamed when complete;
+/// removed on failure: we created it, so nothing of the user's is in it).
 pub fn export(src: &Sources, parent: &Path, include_clips: bool, now: u64) -> Result<Summary, String> {
     let name = format!("Toolbelt export {}", crate::log::stamp(now));
     let fin = parent.join(&name);
@@ -143,6 +144,14 @@ pub fn export(src: &Sources, parent: &Path, include_clips: bool, now: u64) -> Re
         return Err("An export with that name already exists: try again in a second".into());
     }
     std::fs::create_dir(&work).map_err(io("can't create the export folder"))?;
+    let r = export_into(src, &work, &fin, include_clips);
+    if r.is_err() {
+        let _ = std::fs::remove_dir_all(&work);
+    }
+    r
+}
+
+fn export_into(src: &Sources, work: &Path, fin: &Path, include_clips: bool) -> Result<Summary, String> {
     let mut sum = Summary::default();
     let data = read_db(&src.db.lock().unwrap(), src.keys, &work, include_clips)?;
 
@@ -342,7 +351,7 @@ mod tests {
         let out = d.join("out");
         std::fs::create_dir(&out).unwrap();
         let src = Sources { db: &db, keys: &keys, config: &cfg, images: &img };
-        let s = export(&src, &out, false, 1_796_655_045).unwrap();
+        let s = export(&src, &out, false, 1_796_657_445).unwrap();
         let root = out.join("Toolbelt export 20261207-153045");
         assert_eq!(s.path, root.display().to_string());
         let png = files(&img).into_iter().find(|f| f.ends_with(".png")).unwrap();
@@ -371,10 +380,10 @@ mod tests {
         assert_eq!(colors["history"][0], "#445566");
         let snap = Connection::open(root.join("toolbelt.db")).unwrap();
         assert_eq!(snap.query_row("SELECT count(*) FROM notes", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
-        assert!(export(&src, &out, false, 1_796_655_045).is_err(), "never writes into an existing export");
+        assert!(export(&src, &out, false, 1_796_657_445).is_err(), "never writes into an existing export");
 
         // Opted in: decrypted clipboard history with its images.
-        let s = export(&src, &out, true, 1_796_655_046).unwrap();
+        let s = export(&src, &out, true, 1_796_657_446).unwrap();
         let root = PathBuf::from(&s.path);
         assert_eq!(s.clips, 2);
         let clips: Value = serde_json::from_str(&std::fs::read_to_string(root.join("clipboard.json")).unwrap()).unwrap();
@@ -382,6 +391,15 @@ mod tests {
         assert_eq!(clips[1]["collections"][0], "Work");
         assert_eq!(clips[0]["image"], "clipboard-images/2.png");
         assert_eq!(std::fs::read(root.join("clipboard-images/2.png")).unwrap(), [7, 7, 7]);
+
+        // A failure part-way removes its own unfinished folder and nothing else.
+        let blocked = d.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        let bad = Sources { images: &d.join("missing"), config: &d.join("no-config.toml"), ..src };
+        db.lock().unwrap().execute_batch("DROP TABLE convert_history").unwrap();
+        assert!(export(&bad, &blocked, false, 1_796_657_447).is_err());
+        assert_eq!(std::fs::read_dir(&blocked).unwrap().count(), 0, "no .partial left behind");
+        drop((snap, db));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

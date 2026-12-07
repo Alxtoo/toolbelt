@@ -175,7 +175,7 @@ mod tests {
     use super::*;
     use crate::log::test_dir;
 
-    const T0: u64 = 1_796_655_045; // 2026-12-07 15:30:45 UTC
+    const T0: u64 = 1_796_657_445; // 2026-12-07 15:30:45 UTC
 
     fn db(path: &Path) -> Connection {
         let c = Connection::open(path).unwrap();
@@ -219,6 +219,7 @@ mod tests {
         assert_eq!(at_startup(&f, &d.join("bk2"), "0.6.0", T0), Outcome::NotNeeded);
         assert_eq!(last_version(&f).unwrap().as_deref(), Some("0.6.0"));
         assert!(!d.join("bk2").exists());
+        drop((c, copy, f));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -232,6 +233,7 @@ mod tests {
         assert!(matches!(r, Outcome::Failed(_)), "{r:?}");
         assert!(!r.ok());
         assert_eq!(last_version(&c).unwrap(), None, "version not recorded: the next start tries again");
+        drop(c);
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -260,6 +262,7 @@ mod tests {
         }
         assert!(bk.join("toolbelt-0.1.0-20000101-000000.db").is_dir(), "a folder is never deleted");
         assert!(!bk.join("toolbelt-0.6.0-20261201-000000.db.partial").exists(), "our crash leftover is cleaned");
+        drop(c);
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

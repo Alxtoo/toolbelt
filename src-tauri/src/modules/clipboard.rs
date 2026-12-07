@@ -737,6 +737,7 @@ mod tests {
         let good = store(&c, &k, &text("readable"), 100, 1).unwrap();
         // Sealed under another database's key (same key id 1: GCM authentication fails).
         let other_db = Connection::open_in_memory().unwrap();
+        migrate(&other_db).unwrap();
         let other = crypt::test_keys(&other_db);
         let foreign = store(&other_db, &other, &Captured::Image { png: vec![1, 2, 3], w: 1, h: 1 }, 100, 2).unwrap();
         let (t, d, m): (Vec<u8>, Vec<u8>, Vec<u8>) =
@@ -770,8 +771,8 @@ mod tests {
     #[ignore]
     fn search_speed() {
         let (c, k) = db();
-        for i in 0..5000 {
-            store(&c, &k, &text(&format!("item {i} lorem ipsum dolor sit amet, consectetur adipiscing elit {}", "x".repeat(i % 400))), 10_000, i).unwrap();
+        for i in 0..5000i64 {
+            store(&c, &k, &text(&format!("item {i} lorem ipsum dolor sit amet, consectetur adipiscing elit {}", "x".repeat((i % 400) as usize))), 10_000, i).unwrap();
         }
         let t = std::time::Instant::now();
         let n = list(&c, &k, "4999", "recent").unwrap().len();
