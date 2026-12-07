@@ -7,6 +7,7 @@
   import Icon from '../../lib/Icon.svelte';
   import Splitter from '../../lib/Splitter.svelte';
   import { relTime } from '../../lib/types';
+  import { ticker } from '../timers/types';
   import Card from './Card.svelte';
 
   interface Note {
@@ -40,8 +41,8 @@
   onMount(() => {
     load();
     const un = listen('notes-changed', load);
-    const t = setInterval(() => (now = Date.now()), 30_000);
-    return () => (un.then((f) => f()), clearInterval(t));
+    const stop = ticker(() => (now = Date.now()), 30_000); // relative times, only while shown
+    return () => (un.then((f) => f()), stop());
   });
 
   const flash = (msg: string) => {
