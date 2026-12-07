@@ -72,6 +72,29 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
 - **CB-2** Search (substring, case-insensitive), pin/unpin, delete, collections (user-named folders). `Enter`/double-click on an item: put it on the clipboard and paste into the previously focused window (flyout) or just copy (main window).
 - **CB-3** Never store entries carrying `ExcludeClipboardContentFromMonitorProcessing`, or `CanIncludeInClipboardHistory` = 0 (password managers set these).
 - **CB-4** Keyboard: type to search, ↑↓, `Enter`, `Delete`, `Ctrl+P` pin, `Esc`.
+- **CB-5** (v0.6) Clipboard history is encrypted at rest. A random 256-bit key per database, wrapped with DPAPI
+  (`CryptProtectData`, current user, fixed entropy) in `clip_keys`; `text`, `html` and `data` are AES-256-GCM (ring, already in
+  the tree via rustls) under a key derived from it, the column name bound as associated data; `kind`, `pinned`, `created_at` and
+  collections stay plain. `clips.v` is the row format: 0 = plaintext (before 0.6), 1 = sealed; any other value, a key this
+  Windows account can't unwrap, or a failed GCM check reads as "Unreadable item" (never misread, never deleted for it; it can be
+  deleted or pruned like any item). A key that doesn't unwrap is kept (moving the database back makes its rows readable) and a new
+  one is added. Duplicates are found by a keyed hash (`mac`, HMAC-SHA256 under a key derived from the same secret), never a plain
+  hash. Migration: after this start's backup succeeded (BK-1), every `v = 0` row is sealed in place in one transaction (an
+  interruption leaves them all plaintext and readable; retried at the next start); new items are always sealed; without a usable
+  key nothing new is stored (logged). Search runs in memory over the decrypted text (Unicode lowercase on both sides, so `café`
+  matches `CAFÉ`); 5,000 items: ~6 ms per search (release build). This protects the database file copied off the machine or read by
+  another Windows user; it does **not** protect against malware running as the user, which can call DPAPI too.
+- **CB-6** (v0.6) Paste guard: opening the flyout records the foreground window, or none when Toolbelt itself had focus (never a
+  stale one). Paste writes the item, records the clipboard sequence number while the clipboard is still owned by Toolbelt, hides
+  the flyout, refocuses the target (up to 300 ms), and sends Ctrl+V only if the target is the foreground window and the sequence
+  number is unchanged, checked immediately before sending. Otherwise nothing is sent and a toast says why ("Not pasted… the item
+  is on the clipboard: press Ctrl+V"). Clip ids use `AUTOINCREMENT` (older tables are rebuilt once, ids and collections kept), so a
+  stale selection can never act on a newer clip.
+- **CB-7** (v0.6) Capture limits and formats: text and HTML allocations ≤ 16 MB, images ≤ 192 MB and ≤ 40 Mpx, checked on the
+  allocation size and the image header before anything is copied. Our own writes are recognized by the clipboard owner, checked
+  while the clipboard is open. Order: files, text (whitespace-only text counts, empty doesn't) + HTML, HTML alone (text taken
+  from the fragment), the `PNG` format (stored as is), `CF_DIB` (converted after closing the clipboard). Restoring an image
+  decodes and re-encodes it before the clipboard is opened.
 
 ### Timers & alarms (M2)
 - **AL-1** Quick-add: `25m`, `10m tea`, `1h30 laundry`, `14:30 meeting`. Windows toast + sound. Persist across restart.
@@ -206,6 +229,31 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   4 px, brightens and shows the handle, so seeking stays discoverable. Seeking itself is unchanged (MD-3).
 - **UI-2** (v0.3) `src/lib/Splitter.svelte`: a draggable column divider (pointer drag, ←/→ keys, double-click resets), width clamped to the page's min/max and persisted per splitter (localStorage). Used by the Clipboard page (collections | list | preview) and the Scratchpad page (notes | editor).
 - Flyout placement (2026-12-06): sized in logical px (380×560) for the monitor it opens on, bottom-right of that monitor's work area (12 px margin, clamped). It opens on the monitor under the cursor: the tray's for a tray click, where you work for the hotkey. Re-applied on DPI changes.
+
+### Data, backups & logs (v0.6)
+- **BK-1** Automatic backups in `%APPDATA%\Toolbelt\backups\toolbelt-<version>-<yyyymmdd-hhmmss>.db` (UTC; `<version>` is the
+  version whose data it holds, `old` before 0.6). At startup, before any module migrates its tables: when the app version differs
+  from `meta.app_version` (the version that last opened the database), otherwise at most once a day (newest backup older than
+  24 h, or dated in the future). `VACUUM INTO` a `.partial` file, `PRAGMA quick_check`, then rename. The 7 newest backups matching
+  that name pattern are kept; nothing else in the folder is ever deleted (our own `.partial` leftovers excepted). A failure is
+  logged, shown in Settings → Data, never counted as success, and doesn't stop the app; the version stays unrecorded so the next
+  start tries again, and the clipboard encryption migration (CB-5) waits for a good backup. A fresh database isn't backed up.
+  Scratchpad/note images aren't copied: they're content-addressed and never modified in place, in `images\`.
+- **DT-1** Settings → Data (`src/lib/DataSettings.svelte`): this start's backup status; "Export my data…" to a folder picked in a
+  native dialog (Rust side) creates `Toolbelt export <stamp>` (built as `.partial`, renamed when complete, removed on failure)
+  with a consistent snapshot `toolbelt.db` (clipboard rows in it stay encrypted), `config.toml`, `images\`, `notes\` (the
+  scratchpad and every saved note as `.md`, images linked to `../images`), `colors.json` (saved colors + history),
+  `convert-history.json`, a `README.txt` with restore steps, and only when "Include clipboard history" is ticked (default off)
+  `clipboard.json` decrypted plus `clipboard-images\`. No secret is read or written: the Gmail app password stays in Credential
+  Manager. "Open backups folder", "Open log folder", and "How to restore": quit, replace `toolbelt.db` with a backup, start.
+  No in-app restore.
+- **LG-1** Log: `%APPDATA%\Toolbelt\logs\toolbelt.log`, rotated at 1 MB to `toolbelt.1.log` … `toolbelt.4.log` (≤ 5 MB in all).
+  Every former `eprintln!` goes through `logln!`; a panic hook logs the location (the message only when it's a literal);
+  the frontend's uncaught errors and unhandled rejections are logged as their type and script location only (`log_frontend_error`
+  re-checks both against a character allowlist). Entries name error kinds and context, never user content or secrets (clipboard
+  text, codes, e-mail addresses, passwords, note text, URLs); `scrub` is the last line of defence: one line, ≤ 500 chars, quoted
+  strings, e-mail addresses, URLs and the Windows user name in paths replaced. A malformed `config.toml` is logged by line number
+  only. Tested by pushing a known secret through these paths.
 
 ## Out of scope (v1)
 Sync between machines, macOS/Linux, runtime plugins (DLL/WASM), multiple mail accounts, i18n.

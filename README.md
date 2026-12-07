@@ -43,7 +43,9 @@ The installer isn't signed yet, so Windows SmartScreen shows a warning on the fi
 - **Panel:** the pill at the top of the panel shows the one thing that matters now (a finished timer, a new code, the next timer, the song playing) and opens briefly when it changes; click it to jump to that page.
 - **Modules:** Settings → Modules turns each one on or off and chooses whether it shows on the Overview.
 
-Data lives in `%APPDATA%\Toolbelt` (`toolbelt.db`, `config.toml`).
+- **Data:** Settings → Data exports everything (database, settings, images, notes as Markdown, colors, converter history; clipboard history only if you tick it) to a folder you pick. Passwords are never exported.
+
+Data lives in `%APPDATA%\Toolbelt` (`toolbelt.db`, `config.toml`, `images`). Clipboard history is encrypted for your Windows account (it protects the file if it's copied elsewhere, not against software running as you). Toolbelt backs up `toolbelt.db` to `backups` after each update and otherwise once a day, keeping the 7 newest; to restore one, quit Toolbelt, rename `toolbelt.db`, copy the backup in its place as `toolbelt.db` and start Toolbelt again. Errors are logged to `logs` (no clipboard content, codes, addresses or passwords).
 
 ## Build
 
