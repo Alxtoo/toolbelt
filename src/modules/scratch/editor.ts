@@ -11,6 +11,7 @@ import type { MarkdownConfig, MarkdownParser } from '@lezer/markdown';
 import { invoke } from '@tauri-apps/api/core';
 import DOMPurify from 'dompurify';
 import TurndownService from 'turndown';
+import { pending, release, reserve, spanOf } from './pending';
 import { closeDollar, closesBlockMath, imageUrl, IMAGE_NAME, isBlockMathOpen, isWebUrl, render, renderMath, splitAlt } from './markdown';
 
 const MAX_IMAGE = 20 * 1024 * 1024; // the Rust side checks too
@@ -433,6 +434,11 @@ const blocks = StateField.define<DecorationSet>({
 // ---------- input: images, rich paste, links ----------
 
 async function insertImages(view: EditorView, files: File[], at?: number) {
+  if (!files.length) return;
+  // The target, captured now and mapped through edits made while the files are read and saved (M8).
+  const sel = view.state.selection.main;
+  const r = reserve(at === undefined ? sel : { from: at, to: at });
+  view.dispatch({ effects: r.effect });
   const names: string[] = [];
   for (const f of files) {
     if (f.size > MAX_IMAGE) {
@@ -445,11 +451,22 @@ async function insertImages(view: EditorView, files: File[], at?: number) {
       view.state.facet(report)(`${f.name || 'Image'}: ${e}`);
     }
   }
-  if (!names.length) return;
-  const sel = view.state.selection.main;
-  const from = at ?? sel.from;
+  if (!view.dom.isConnected) return; // the editor closed meanwhile
+  const span = spanOf(view.state, r.id);
+  if (!span) {
+    // Another note was opened, or the text was replaced from another surface.
+    if (names.length) view.state.facet(report)('Image not inserted: the note changed while it was saved');
+    return;
+  }
+  if (!names.length) return view.dispatch({ effects: release(r.id) });
   const insert = names.map((n) => `![](${n})`).join('\n');
-  view.dispatch({ changes: { from, to: at ?? sel.to, insert }, selection: { anchor: from + insert.length }, userEvent: 'input.paste', scrollIntoView: true });
+  view.dispatch({
+    changes: { ...span, insert },
+    selection: { anchor: span.from + insert.length },
+    effects: release(r.id),
+    userEvent: 'input.paste',
+    scrollIntoView: true,
+  });
   view.focus();
 }
 
@@ -593,6 +610,7 @@ export function createEditor(
     EditorView.focusChangeEffect.of((_s, f) => setFocus.of(f)),
     blocks,
     inline,
+    pending,
     handlers,
     theme,
     report.of(on.error),
