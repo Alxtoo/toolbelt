@@ -450,8 +450,8 @@ async function main() {
     // Codes: turn the module on in Settings (the page appears at once; the module itself would start only at the next launch).
     await use(win.main);
     const cur = (await invoke('get_settings')).ok;
-    const saved = await invoke('save_settings', { settings: { ...cur, modules: { ...cur.modules, mail: true } } });
-    if (saved.err !== undefined) record('enable Codes', {}, [`save_settings: ${saved.err}`]);
+    const saved = await invoke('save_settings', { patch: { modules: { ...cur.modules, mail: true } } });
+    if (saved.err !== undefined) record('enable Codes', {}, [`save_settings: ${JSON.stringify(saved.err)}`]);
     for (const [w, h] of [[640, 400], [900, 560]]) {
       await resize(w, h);
       try {
