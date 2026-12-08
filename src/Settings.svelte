@@ -142,11 +142,18 @@
   onMount(() => {
     loadSettings();
     loadMail();
-    invoke<UpdateStatus>('update_status').then((r) => (upd = r));
+    // The update-status event carries nothing (H1-01): re-read, keeping only the newest answer.
+    let updReq = 0;
+    const loadUpd = async () => {
+      const n = ++updReq;
+      const r = await invoke<UpdateStatus>('update_status');
+      if (n === updReq) upd = r;
+    };
+    loadUpd();
     const uns = [
       listen('mail-changed', loadMail),
       listen<Settings>('settings-changed', (e) => ((base = e.payload), sync(e.payload))), // e.g. the Overview layout, the tray's autostart
-      listen<UpdateStatus>('update-status', (e) => (upd = e.payload)),
+      listen('update-status', loadUpd),
       listen<{ downloaded: number; total: number | null }>('update-progress', (e) => (progress = e.payload)),
     ];
     return () => uns.forEach((u) => u.then((f) => f()));

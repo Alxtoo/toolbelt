@@ -261,7 +261,10 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   `AppManifest::commands`; separate local-only capabilities grant explicit commands to `flyout` and
   `main` in development and release builds. No `core:default`, updater, dialog or autostart plugin
   authority is granted to JavaScript. Both windows can listen/unlisten to events and read their
-  visible/minimized state. Only main gets is-maximized, start-dragging, minimize, toggle-maximize,
+  visible/minimized state. Since any window can listen to any event (`emit_to` is no boundary), event payloads carry
+  nothing the flyout's own commands couldn't read: `scratch-changed` and `update-status` are bare notifications that main
+  answers by re-reading (`scratch_get`, `update_status`); `update-progress` carries only byte counts of the public release
+  asset. Only main gets is-maximized, start-dragging, minimize, toggle-maximize,
   internal-toggle-maximize (the Tauri drag region's double-click handler), and
   close for its custom title bar, plus app version (About) and emit-to (Convert's About navigation).
   Native Rust plugin calls continue to work.

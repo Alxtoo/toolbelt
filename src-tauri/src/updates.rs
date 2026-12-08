@@ -83,7 +83,8 @@ fn set(app: &AppHandle, f: impl FnOnce(&mut UpdateStatus)) -> UpdateStatus {
     let st = app.state::<Updates>();
     let mut s = st.status.lock().unwrap();
     f(&mut s);
-    let _ = app.emit("update-status", s.clone());
+    // H1-01: the flyout can listen but not call update_status, so the event carries nothing; Settings re-reads it.
+    let _ = app.emit("update-status", ());
     s.clone()
 }
 

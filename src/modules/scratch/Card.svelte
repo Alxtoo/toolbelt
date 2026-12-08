@@ -76,11 +76,13 @@
       (err) => (error = String(err)),
     );
     // Edits from the other surface; never overwrite what is being typed here.
-    const un = listen<string>('scratch-changed', (e) => {
+    const un = listen('scratch-changed', async () => {
+      if (id !== null) return;
+      const t = await invoke<string>('scratch_get'); // the event carries no text (H1-01)
       const typing = page ? ed?.view.hasFocus : document.activeElement === area;
-      if (id === null && !typing && timer === undefined) {
-        value = e.payload;
-        ed?.set(e.payload);
+      if (!gone && !typing && timer === undefined) {
+        value = t;
+        ed?.set(t);
       }
     });
     return () => ((gone = true), save(), ed?.destroy(), un.then((f) => f()));

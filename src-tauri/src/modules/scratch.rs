@@ -182,7 +182,8 @@ pub fn scratch_get(db: State<Db>) -> Result<String, String> {
 #[tauri::command]
 pub fn scratch_set(app: AppHandle, db: State<Db>, text: String) -> Result<(), String> {
     store(&db.0.lock().unwrap(), &text)?;
-    let _ = app.emit("scratch-changed", text);
+    // H1-01: no content in events (every window may listen); main re-reads through scratch_get.
+    let _ = app.emit("scratch-changed", ());
     Ok(())
 }
 
