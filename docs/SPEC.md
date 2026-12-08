@@ -85,11 +85,15 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   key nothing new is stored (logged). Search runs in memory over the decrypted text (Unicode lowercase on both sides, so `café`
   matches `CAFÉ`); 5,000 items: ~6 ms per search (release build). This protects the database file copied off the machine or read by
   another Windows user; it does **not** protect against malware running as the user, which can call DPAPI too.
-- **CB-6** (v0.6) Paste guard: opening the flyout records the foreground window, or none when Toolbelt itself had focus (never a
-  stale one). Paste writes the item, records the clipboard sequence number while the clipboard is still owned by Toolbelt, hides
-  the flyout, refocuses the target (up to 300 ms), and sends Ctrl+V only if the target is the foreground window and the sequence
-  number is unchanged, checked immediately before sending. Otherwise nothing is sent and a toast says why ("Not pasted… the item
-  is on the clipboard: press Ctrl+V"). Clip ids use `AUTOINCREMENT` (older tables are rebuilt once, ids and collections kept), so a
+- **CB-6** (v0.6) Paste guard: each flyout opening is a session that records the foreground window, or none when Toolbelt itself
+  had focus (never a stale one); its number reaches the page with `flyout-shown`. Dismissing the flyout (or opening it again) ends
+  the session. `clip_paste` claims the target at entry, once, and only for the session the click came from, so a delayed call
+  can't reuse an older target or take a newer one. Paste then writes the item and takes the clipboard sequence number from that
+  write while the clipboard is still open (no other write, a Toolbelt mail code included, can supply it), hides the flyout,
+  refocuses the target (up to 300 ms), and sends Ctrl+V only if the target is the foreground window and the sequence number is
+  unchanged, checked immediately before sending. Otherwise nothing is sent and a toast says why ("Not pasted… the item is on the
+  clipboard: press Ctrl+V"). Accepted limit: `SendInput` goes to the global input queue, so a window that takes the foreground
+  between that last check and the keystrokes (a few ms) receives the Ctrl+V. Clip ids use `AUTOINCREMENT` (older tables are rebuilt once, ids and collections kept), so a
   stale selection can never act on a newer clip.
 - **CB-7** (v0.6) Capture limits and formats: text and HTML allocations ≤ 16 MB, images ≤ 192 MB and ≤ 40 Mpx, checked on the
   allocation size and the image header before anything is copied. Our own writes are recognized by the clipboard owner, checked

@@ -436,19 +436,20 @@ pub fn clip_pin(app: AppHandle, db: State<Db>, id: i64, pinned: bool) -> R<()> {
 #[tauri::command]
 pub fn clip_copy(db: State<Db>, keys: State<Keys>, id: i64) -> R<()> {
     let cap = load(&db.0.lock().unwrap(), &keys, id)?;
-    win::write(&cap)
+    win::write(&cap).map(drop)
 }
 
 /// Flyout: put the item on the clipboard, hide the flyout, refocus the previous window, Ctrl+V.
 /// H2: Ctrl+V only once that window is in the foreground again and the clipboard still holds this item (checked
 /// right before sending); otherwise nothing is sent, a toast says why, and the item stays on the clipboard.
+/// `session` is the flyout session (the `flyout-shown` payload) the click came from: the target is claimed at entry,
+/// once, and only while that session is still open, so a delayed call can't paste into an older or newer target.
 #[tauri::command]
-pub async fn clip_paste(app: AppHandle, id: i64) -> R<()> {
+pub async fn clip_paste(app: AppHandle, id: i64, session: u64) -> R<()> {
+    let target = app.state::<AppState>().paste.lock().unwrap().claim(session);
     let cap = load(&app.state::<Db>().0.lock().unwrap(), &app.state::<Keys>(), id)?;
-    win::write(&cap)?;
-    let ours = win::our_sequence();
+    let ours = win::write(&cap)?;
     crate::hide_flyout_now(&app);
-    let target = app.state::<AppState>().prev_foreground.load(std::sync::atomic::Ordering::SeqCst);
     if target != 0 {
         win::focus(target);
         for _ in 0..30 {
@@ -618,7 +619,8 @@ mod tests {
         let second = win::write_private("TB-TEST-222222", &|| true).unwrap();
         assert_eq!(win::clear_if_ours(&first), Ok(false), "an older code's expiry leaves a newer write alone");
         assert_eq!(win::read_text().as_deref(), Some("TB-TEST-222222"));
-        win::write(&Captured::Text { text: "TB-TEST user copy".into(), html: None }).unwrap();
+        let seq = win::write(&Captured::Text { text: "TB-TEST user copy".into(), html: None }).unwrap();
+        assert_eq!(seq, win::sequence(), "H2: the sequence sampled inside write is the one seen after closing");
         assert_eq!(win::clear_if_ours(&second), Ok(false), "a later copy is never wiped");
         assert_eq!(win::read_text().as_deref(), Some("TB-TEST user copy"));
         assert!(win::write_private("TB-TEST-999999", &|| false).is_err(), "a forgotten session writes nothing");
@@ -765,12 +767,11 @@ mod tests {
     #[test]
     fn paste_guard_decisions() {
         use win::{paste_guard, PasteBlock::*};
-        assert_eq!(paste_guard(42, 42, Some(7), 7), Ok(()));
-        assert_eq!(paste_guard(0, 42, Some(7), 7), Err(NoTarget), "flyout opened over Toolbelt itself");
-        assert_eq!(paste_guard(0, 0, Some(7), 7), Err(NoTarget));
-        assert_eq!(paste_guard(42, 43, Some(7), 7), Err(NotFocused), "focus didn't come back");
-        assert_eq!(paste_guard(42, 42, Some(7), 8), Err(ClipboardChanged), "a mail code was copied meanwhile");
-        assert_eq!(paste_guard(42, 42, None, 7), Err(ClipboardChanged), "our write was never confirmed");
+        assert_eq!(paste_guard(42, 42, 7, 7), Ok(()));
+        assert_eq!(paste_guard(0, 42, 7, 7), Err(NoTarget), "flyout opened over Toolbelt itself, or session over");
+        assert_eq!(paste_guard(0, 0, 7, 7), Err(NoTarget));
+        assert_eq!(paste_guard(42, 43, 7, 7), Err(NotFocused), "focus didn't come back");
+        assert_eq!(paste_guard(42, 42, 7, 8), Err(ClipboardChanged), "a mail code was copied meanwhile");
     }
 
     /// M5 caps (checked on headers before copying) and L1 standalone formats.

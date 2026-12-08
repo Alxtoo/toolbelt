@@ -13,7 +13,7 @@ use config::Config;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicIsize, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -26,8 +26,8 @@ pub struct Db(pub Mutex<Connection>);
 
 pub struct AppState {
     pub config: Mutex<Config>,
-    /// Window that was in the foreground before the flyout opened (paste target).
-    pub prev_foreground: AtomicIsize,
+    /// Window that was in the foreground before the flyout opened (paste target), per flyout session.
+    pub paste: Mutex<PasteTarget>,
     flyout_hidden_at: Mutex<Option<Instant>>,
     last_double_click: Mutex<Option<Instant>>,
     click_gen: AtomicU64,
@@ -36,6 +36,32 @@ pub struct AppState {
 }
 
 struct AutostartItem(CheckMenuItem<Wry>);
+
+/// H2: the paste target belongs to one flyout session. Opening starts a session (its number goes to the page with
+/// `flyout-shown`), dismissing ends it; clip_paste claims the target once, only for the session it was clicked in.
+#[derive(Default)]
+pub struct PasteTarget {
+    session: u64,
+    hwnd: isize,
+}
+
+impl PasteTarget {
+    fn open(&mut self, hwnd: isize) -> u64 {
+        self.session += 1;
+        self.hwnd = hwnd;
+        self.session
+    }
+
+    fn end(&mut self) {
+        self.session += 1;
+        self.hwnd = 0;
+    }
+
+    /// The target if `session` is the open one (0 otherwise); a second claim gets 0.
+    pub fn claim(&mut self, session: u64) -> isize {
+        if session == self.session { std::mem::take(&mut self.hwnd) } else { 0 }
+    }
+}
 
 fn since(t: &Mutex<Option<Instant>>) -> Duration {
     t.lock().unwrap().map(|t| t.elapsed()).unwrap_or(Duration::MAX)
@@ -89,15 +115,15 @@ pub fn show_flyout(app: &AppHandle) {
 
 fn show_flyout_on(app: &AppHandle, monitor: Option<Monitor>) {
     let Some(w) = app.get_webview_window("flyout") else { return };
-    // H2: set on every open, 0 when Toolbelt itself had focus (no stale target from an earlier open).
-    app.state::<AppState>().prev_foreground.store(foreign_foreground(), Ordering::SeqCst);
+    // H2: a new session on every open, target 0 when Toolbelt itself had focus (no stale target from an earlier open).
+    let session = app.state::<AppState>().paste.lock().unwrap().open(foreign_foreground());
     // Bottom-right of the work area, i.e. just above the tray on a bottom taskbar.
     if let Some(m) = monitor {
         place_flyout(&w, &m);
     }
     let _ = w.show();
     let _ = w.set_focus();
-    let _ = w.emit_to("flyout", "flyout-shown", ());
+    let _ = w.emit_to("flyout", "flyout-shown", session);
     shown(app, "flyout", true);
 }
 
@@ -108,6 +134,7 @@ fn shown(app: &AppHandle, label: &str, on: bool) {
 }
 
 pub(crate) fn hide_flyout_now(app: &AppHandle) {
+    app.state::<AppState>().paste.lock().unwrap().end();
     if let Some(w) = app.get_webview_window("flyout") {
         let _ = w.hide();
         shown(app, "flyout", false);
@@ -591,7 +618,7 @@ pub fn run() {
         .manage(about::Changelog::default())
         .manage(AppState {
             config: Mutex::new(cfg),
-            prev_foreground: AtomicIsize::new(0),
+            paste: Mutex::new(PasteTarget::default()),
             flyout_hidden_at: Mutex::new(None),
             last_double_click: Mutex::new(None),
             click_gen: AtomicU64::new(0),
@@ -724,6 +751,7 @@ pub fn run() {
             // Every way the flyout goes away (Esc, paste, OCR, a click outside) takes its focus.
             ("flyout", WindowEvent::Focused(false)) => {
                 *w.state::<AppState>().flyout_hidden_at.lock().unwrap() = Some(Instant::now());
+                w.state::<AppState>().paste.lock().unwrap().end();
                 let _ = w.hide();
                 shown(w.app_handle(), "flyout", false);
             }
@@ -772,6 +800,23 @@ mod tests {
             assert_eq!(hotkey_action(&c, &h.keys.parse().unwrap()), Some(h.field));
         }
         assert_eq!(hotkey_action(&c, &"Ctrl+Alt+9".parse().unwrap()), None);
+    }
+
+    /// H2: a paste claims the target of the session it was clicked in, once; dismissing or reopening voids it.
+    #[test]
+    fn paste_target_is_per_session() {
+        let mut p = PasteTarget::default();
+        let s1 = p.open(42);
+        assert_eq!(p.claim(s1 + 1), 0, "unknown session");
+        assert_eq!(p.claim(s1), 42);
+        assert_eq!(p.claim(s1), 0, "claimed once");
+        let s2 = p.open(43);
+        assert_eq!(p.claim(s1), 0, "a delayed call from the previous session doesn't get the new target");
+        p.end();
+        assert_eq!(p.claim(s2), 0, "dismissed");
+        let s3 = p.open(0);
+        assert_eq!(p.claim(s3), 0, "opened over Toolbelt itself");
+        assert_eq!(p.claim(0), 0, "a page that never saw a session");
     }
 
     #[test]

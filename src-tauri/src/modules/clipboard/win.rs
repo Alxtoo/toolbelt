@@ -329,7 +329,9 @@ pub(super) fn prepare(cap: &Captured) -> Result<Vec<(u32, Vec<u8>, bool)>, Strin
     })
 }
 
-pub fn write(cap: &Captured) -> Result<(), String> {
+/// Returns the clipboard sequence number of this write, sampled while the clipboard is still open (H2): no other
+/// write, Toolbelt's own included (a mail code), can land between our data and that number.
+pub fn write(cap: &Captured) -> Result<u32, String> {
     let data = prepare(cap)?;
     let hwnd = HWND(HWND_SELF.load(Ordering::SeqCst) as *mut _);
     if !open((!hwnd.is_invalid()).then_some(hwnd)) {
@@ -337,21 +339,15 @@ pub fn write(cap: &Captured) -> Result<(), String> {
     }
     let r = unsafe {
         let _ = EmptyClipboard();
-        data.iter().try_for_each(|(f, b, required)| match set(*f, b) {
-            Err(e) if *required => Err(e),
-            _ => Ok(()),
-        })
+        data.iter()
+            .try_for_each(|(f, b, required)| match set(*f, b) {
+                Err(e) if *required => Err(e),
+                _ => Ok(()),
+            })
+            .map(|_| GetClipboardSequenceNumber())
     };
     let _ = unsafe { CloseClipboard() };
     r
-}
-
-/// H2: the clipboard sequence number, if the clipboard still holds a write of ours (read right after `write`;
-/// owner checked after the number, so a write by someone else in between is never taken for ours).
-pub fn our_sequence() -> Option<u32> {
-    let seq = unsafe { GetClipboardSequenceNumber() };
-    let own = HWND(HWND_SELF.load(Ordering::SeqCst) as *mut _);
-    (!own.is_invalid() && unsafe { GetClipboardOwner() }.ok() == Some(own)).then_some(seq)
 }
 
 pub fn sequence() -> u32 {
@@ -365,7 +361,8 @@ pub fn foreground() -> isize {
 /// Why a paste was not sent (H2).
 #[derive(Debug, PartialEq)]
 pub enum PasteBlock {
-    /// No window outside Toolbelt was in the foreground when the flyout opened.
+    /// No window outside Toolbelt was in the foreground when the flyout opened, or this flyout session is over
+    /// (dismissed, reopened, or its target already used).
     NoTarget,
     /// The target window didn't come back to the foreground.
     NotFocused,
@@ -374,12 +371,12 @@ pub enum PasteBlock {
 }
 
 /// Ctrl+V is sent only into the intended window and only while the clipboard still holds our write.
-pub fn paste_guard(target: isize, foreground: isize, ours: Option<u32>, now: u32) -> Result<(), PasteBlock> {
+pub fn paste_guard(target: isize, foreground: isize, ours: u32, now: u32) -> Result<(), PasteBlock> {
     if target == 0 {
         Err(PasteBlock::NoTarget)
     } else if foreground != target {
         Err(PasteBlock::NotFocused)
-    } else if ours != Some(now) {
+    } else if ours != now {
         Err(PasteBlock::ClipboardChanged)
     } else {
         Ok(())

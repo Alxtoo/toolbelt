@@ -15,6 +15,7 @@
   let now = $state(Date.now());
   let list: HTMLDivElement;
   let copied = $state(false);
+  let session = 0; // this flyout opening (flyout-shown): clip_paste only pastes into its target
   const off = $derived(conv ? 1 : 0); // sel 0 is the conversion row when there is one
 
   async function load() {
@@ -33,7 +34,8 @@
   onMount(() => {
     const uns = [
       listen('clips-changed', load),
-      listen('flyout-shown', () => {
+      listen<number>('flyout-shown', (e) => {
+        session = e.payload;
         sel = 0;
         load();
       }),
@@ -47,7 +49,7 @@
     list?.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   }
 
-  const paste = (c: Clip) => invoke('clip_paste', { id: c.id });
+  const paste = (c: Clip) => invoke('clip_paste', { id: c.id, session });
   const del = (c: Clip) => invoke('clip_delete', { id: c.id });
   const pin = (c: Clip) => invoke('clip_pin', { id: c.id, pinned: !c.pinned });
 
