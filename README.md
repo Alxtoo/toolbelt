@@ -64,7 +64,7 @@ cd src-tauri && cargo test
 
 Updates are signed with a minisign key. The public key is in `src-tauri/tauri.conf.json`; the private key lives outside the repo, by default in `%USERPROFILE%\.tauri\toolbelt-updater.key` (no password). **Back it up somewhere safe: losing it means installed copies can't update any more** (they only accept updates signed with it). Never commit it.
 
-On `main`, with the same version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (bump all three, commit):
+On `main`, with the same version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (bump all three, run `cargo check` in `src-tauri` so `Cargo.lock` follows, commit):
 
 ```powershell
 pnpm release                                     # checks, cargo test, pnpm test, pnpm check, signed build, latest.json; publishes nothing
