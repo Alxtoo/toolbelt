@@ -48,16 +48,16 @@ export const list = async () => {
   return timers.map((t) => t.remaining_ms == null ? t : { ...t, elapsed_due: elapsed + t.remaining_ms });
 };
 
-/** Calls `cb` every second while the window is shown. Hidden windows don't tick: WebView2 still reports them
- * visible, so main.ts marks them `data-hidden` (from Rust) and fires `window-shown`. Returns a stop function. */
-export function ticker(cb: () => void): () => void {
+/** Calls `cb` every `ms` (and at once on show) while the window is shown. Hidden windows don't tick: WebView2 still
+ * reports them visible, so main.ts marks them `data-hidden` (from Rust) and fires `window-shown`. Returns a stop function. */
+export function ticker(cb: () => void, ms = 1000): () => void {
   let id: number | undefined;
   const sync = () => {
     clearInterval(id);
     id = undefined;
     if (document.visibilityState === 'visible' && !document.documentElement.hasAttribute('data-hidden')) {
       cb();
-      id = window.setInterval(cb, 1000);
+      id = window.setInterval(cb, ms);
     }
   };
   sync();

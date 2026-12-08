@@ -6,7 +6,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
-  import { status, type Code } from '../modules/mail/types';
+  import { live, status, type Code } from '../modules/mail/types';
   import { track, type NowPlaying } from '../modules/media/types';
   import { list, ticker, type Timer } from '../modules/timers/types';
   import Icon from './Icon.svelte';
@@ -49,9 +49,11 @@
     const stop = track((v) => (np = v));
     return () => (uns.forEach((u) => u.then((f) => f())), stop(), clearTimeout(closeTimer));
   });
-  // Countdown and code expiry: tick only while there is a timer or a code (and the flyout is shown).
+  // Countdown and code expiry: tick only while a timer runs or a code is still valid (and the flyout is shown). A
+  // boolean, so the ticker restarts only when it flips, not on every tick.
+  const ticking = $derived(timers.some((t) => t.state === 'active') || codes.some((c) => live(c, now)));
   $effect(() => {
-    if (timers.some((t) => t.state === 'active') || codes.length) return ticker(() => (now = Date.now()));
+    if (ticking) return ticker(() => (now = Date.now()));
   });
 </script>
 

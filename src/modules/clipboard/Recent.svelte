@@ -5,6 +5,7 @@
   import { onMount } from 'svelte';
   import Icon from '../../lib/Icon.svelte';
   import { relTime } from '../../lib/types';
+  import { ticker } from '../timers/types';
   import { kindLabel, title, type Clip } from './types';
 
   let clips = $state<Clip[]>([]);
@@ -19,8 +20,8 @@
   onMount(() => {
     load();
     const un = listen('clips-changed', load);
-    const t = setInterval(() => (now = Date.now()), 30_000);
-    return () => (un.then((f) => f()), clearInterval(t));
+    const stop = ticker(() => (now = Date.now()), 30_000); // relative times, only while shown
+    return () => (un.then((f) => f()), stop());
   });
 
   async function copy(c: Clip) {

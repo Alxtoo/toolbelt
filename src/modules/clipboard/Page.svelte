@@ -6,6 +6,7 @@
   import Icon from '../../lib/Icon.svelte';
   import Splitter from '../../lib/Splitter.svelte';
   import { relTime } from '../../lib/types';
+  import { ticker } from '../timers/types';
   import { kindLabel, title, type Clip, type Collection } from './types';
 
   let filter = $state('recent'); // recent | pinned | collection:<id>
@@ -72,8 +73,8 @@
 
   onMount(() => {
     const un = listen('clips-changed', load);
-    const t = setInterval(() => (now = Date.now()), 30_000);
-    return () => (un.then((f) => f()), clearInterval(t));
+    const stop = ticker(() => (now = Date.now()), 30_000); // relative times, only while shown
+    return () => (un.then((f) => f()), stop());
   });
 
   const copy = (c: Clip) => invoke('clip_copy', { id: c.id });

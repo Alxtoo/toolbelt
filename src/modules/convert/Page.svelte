@@ -5,6 +5,7 @@
   import { jump } from '../../About.svelte';
   import Icon from '../../lib/Icon.svelte';
   import { relTime } from '../../lib/types';
+  import { ticker } from '../timers/types';
   import { applySuggestion, convert, convertProblem, nextPlaceholder, suggest, usage, type Conversion } from './convert';
   import { recorder, type Entry } from './history';
 
@@ -50,9 +51,8 @@
   $effect(() => {
     input?.focus();
     loadHistory();
-    // "now in tokyo" stays current while the page is open.
-    const t = setInterval(() => (now = Date.now()), 15_000);
-    return () => clearInterval(t);
+    // "now in tokyo" stays current while the page is open and the window shown.
+    return ticker(() => (now = Date.now()), 15_000);
   });
 
   // History (CV-4): the rules are in history.ts, shared with the flyout.

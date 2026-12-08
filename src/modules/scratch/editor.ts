@@ -11,12 +11,33 @@ import type { MarkdownConfig, MarkdownParser } from '@lezer/markdown';
 import { invoke } from '@tauri-apps/api/core';
 import DOMPurify from 'dompurify';
 import TurndownService from 'turndown';
-import { closeDollar, closesBlockMath, imageUrl, IMAGE_NAME, isBlockMathOpen, isWebUrl, render, renderMath, splitAlt } from './markdown';
+import { pending, release, reserve, spanOf } from './pending';
+import { closeDollar, closesBlockMath, imageUrl, IMAGE_NAME, isBlockMathOpen, isWebUrl, needsRenderer, splitAlt } from './syntax';
 
 const MAX_IMAGE = 20 * 1024 * 1024; // the Rust side checks too
 const IMAGE_SRC = /^!\[([^\]\n]*)\]\(\s*([^\s)]+)\s*\)/;
 
 const safe = (html: string) => DOMPurify.sanitize(html);
+
+// The renderer (KaTeX, markdown-it: the `markdown` chunk) loads only for a note with math or a table, or once one is
+// typed (SP-3). Until it is there a widget shows its source.
+type Renderer = typeof import('./markdown');
+let renderer: Renderer | undefined;
+let loading: Promise<Renderer> | undefined;
+const loadRenderer = () => (loading ??= import('./markdown').then((m) => (renderer = m)));
+
+/** Loads the renderer first if this text needs it, so a note with math opens with its formulas drawn. */
+export const preload = async (text: string) => void (needsRenderer(text) && (await loadRenderer()));
+
+/** Fills a widget with rendered HTML, now or once the renderer has loaded. */
+function fill(view: EditorView, el: HTMLElement, source: string, html: (r: Renderer) => string) {
+  if (renderer) return void (el.innerHTML = safe(html(renderer)));
+  el.textContent = source;
+  loadRenderer().then(
+    (r) => ((el.innerHTML = safe(html(r))), view.requestMeasure()),
+    (e) => view.state.facet(report)(`Math and tables failed to load: ${e}`),
+  );
+}
 
 // ---------- parsing: $inline$ and $$block$$ math (same rules as markdown.ts) ----------
 
@@ -115,7 +136,7 @@ class MathWidget extends WidgetType {
   toDOM(view: EditorView) {
     const el = document.createElement(this.display ? 'div' : 'span');
     el.className = this.display ? 'cm-tb-math cm-tb-math-block' : 'cm-tb-math';
-    el.innerHTML = safe(renderMath(this.tex.trim() || '\\square', this.display));
+    fill(view, el, this.tex, (r) => r.renderMath(this.tex.trim() || '\\square', this.display));
     if (!this.preview) {
       el.title = 'Click to edit';
       // Click: put the caret inside the formula, which shows its source.
@@ -240,7 +261,7 @@ class TableWidget extends WidgetType {
   toDOM(view: EditorView) {
     const el = document.createElement('div');
     el.className = 'cm-tb-table';
-    el.innerHTML = safe(render(this.src));
+    fill(view, el, this.src, (r) => r.render(this.src));
     el.addEventListener('click', (e) => linkClick(view, e));
     el.addEventListener('mousedown', (e) => {
       if (linkClick(view, e)) return;
@@ -433,6 +454,11 @@ const blocks = StateField.define<DecorationSet>({
 // ---------- input: images, rich paste, links ----------
 
 async function insertImages(view: EditorView, files: File[], at?: number) {
+  if (!files.length) return;
+  // The target, captured now and mapped through edits made while the files are read and saved (M8).
+  const sel = view.state.selection.main;
+  const r = reserve(at === undefined ? sel : { from: at, to: at });
+  view.dispatch({ effects: r.effect });
   const names: string[] = [];
   for (const f of files) {
     if (f.size > MAX_IMAGE) {
@@ -445,11 +471,22 @@ async function insertImages(view: EditorView, files: File[], at?: number) {
       view.state.facet(report)(`${f.name || 'Image'}: ${e}`);
     }
   }
-  if (!names.length) return;
-  const sel = view.state.selection.main;
-  const from = at ?? sel.from;
+  if (!view.dom.isConnected) return; // the editor closed meanwhile
+  const span = spanOf(view.state, r.id);
+  if (!span) {
+    // Another note was opened, or the text was replaced from another surface.
+    if (names.length) view.state.facet(report)('Image not inserted: the note changed while it was saved');
+    return;
+  }
+  if (!names.length) return view.dispatch({ effects: release(r.id) });
   const insert = names.map((n) => `![](${n})`).join('\n');
-  view.dispatch({ changes: { from, to: at ?? sel.to, insert }, selection: { anchor: from + insert.length }, userEvent: 'input.paste', scrollIntoView: true });
+  view.dispatch({
+    changes: { ...span, insert },
+    selection: { anchor: span.from + insert.length },
+    effects: release(r.id),
+    userEvent: 'input.paste',
+    scrollIntoView: true,
+  });
   view.focus();
 }
 
@@ -593,6 +630,7 @@ export function createEditor(
     EditorView.focusChangeEffect.of((_s, f) => setFocus.of(f)),
     blocks,
     inline,
+    pending,
     handlers,
     theme,
     report.of(on.error),

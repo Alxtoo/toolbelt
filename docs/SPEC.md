@@ -47,7 +47,13 @@ other animations ≤ 120 ms.
 - **Island** (`lib/Island.svelte`, priority in `lib/island.ts`): see FL-1.
 **Icons** render crisp at any scaling: `lib/Icon.svelte` sizes each glyph to a whole number of device pixels and its stroke to a
 whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which Chromium snaps by stretching the drawing, with
-1.2-1.75 px strokes straddling pixels). Don't put icons in layers that are transformed by fractional amounts while at rest.
+1.2-1.75 px strokes straddling pixels). Since v0.6 each icon is also hinted (`lib/hint.ts`, like font hinting): its points move
+onto the device grid for that size (stroke centres on pixel centres for an odd stroke, on pixel edges for an even one; radii and
+rect sizes whole pixels). Measured on the app's icons (inked pixels that are partial): 98 → 62 % at 100 %, 60 → 42 % at 125 %,
+63 → 40 % at 150 % (Fluent UI System Icons at their native sizes: ~66 %, Segoe Fluent Icons: 63-72 %). Icon data is Lucide's own
+(`__iconData` of each icon module, loaded with `import.meta.glob`). The beam costs ~5-10 % of one core per window while shown,
+almost all per-frame compositing (GPU process); no cheaper look-alike was found (v0.6 measurement: ≤ 36 % less), so it stays.
+Don't put icons in layers that are transformed by fractional amounts while at rest.
 
 ## Icons (agreed 2026-12-05)
 
@@ -127,7 +133,10 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
 
 ### Media (M4)
 - **MD-1** Now-playing strip via Windows SMTC (works for YTM in browser): title, artist, play/pause, next, previous.
-- **MD-2** (v0.3) The Media page lists every SMTC session (`GetSessions`), the current one first, each with cover, title, artist, app, progress and its own play/pause/previous/next. Session id = source app id, plus `#2`, `#3`… for further sessions of the same app (in SMTC order). Every session has its own event handlers; `SessionsChanged` drops them all and subscribes the new set (covers of gone sessions are forgotten). Events: `media-changed` (current session, flyout and Overview as before) and `media-sessions-changed` (all). Commands `media_sessions`, `media_control(id, action)`; the current-session commands stay.
+- **MD-2** (v0.3) The Media page lists every SMTC session (`GetSessions`), the current one first, each with cover, title, artist, app, progress and its own play/pause/previous/next. Session id = source app id for the first session of that app in the run, then `#2`, `#3`… for later ones; a session keeps
+its id while it lives and an id is never reused in the run (v0.6), so a control from the row of a closed session fails
+("That player is gone") instead of reaching another player. A session's own event re-reads only that session, and an event
+that changes nothing is not broadcast. Every session has its own event handlers; `SessionsChanged` drops them all and subscribes the new set (covers of gone sessions are forgotten). Events: `media-changed` (current session, flyout and Overview as before) and `media-sessions-changed` (no payload, since every window can listen: main re-reads `media_sessions`). Commands `media_sessions`, `media_control(id, action)`; the current-session commands stay.
 - **MD-3** (v0.4) Seek: the progress bar (Media page, Overview, flyout) is a slider when the session's `can_seek` is true: the
   player reports position control enabled (`IsPlaybackPositionEnabled`) and a non-zero duration, and it is **not a browser**.
   Click or drag; the hover/drag time shows above it; `media_seek(id, position_ms)` (`TryChangePlaybackPositionAsync`, re-checking
@@ -140,13 +149,17 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
 - **SP-1** Scratchpad: one plain-text note in SQLite, autosaved ~500 ms after typing stops, max 1 MB (larger input is rejected, previous text kept). Sidebar page (full height) and an Overview card; an edit on one surface never overwrites text being typed on the other.
 - **SP-2** (v0.3) Saved notes: "Save as note" snapshots the scratchpad into `notes` (SQLite: title, text, created/updated time); the live scratchpad stays as it is. Title = first non-blank line (80 chars), and follows the first line on edits until the note is renamed. The Scratchpad page shows the list (last edited first) left of the editor, with a splitter; a note opens in the editor area with the same autosave and 1 MB cap; rename (button or double-click), copy (a normal copy), delete (click twice).
 - **SP-3** (v0.5) Live Markdown: the Scratchpad page edits with CodeMirror 6 (lazy-loaded chunk, so the flyout, Overview card
-  and startup don't load it; those stay a plain textarea over the same text). The stored text is still plain Markdown in
+  and startup don't load it; those stay a plain textarea over the same text). v0.6: the main window loads that chunk when it
+  is first shown and idle (`requestIdleCallback`; never the flyout). KaTeX and markdown-it (the `markdown` chunk) load only
+  for a text with a `$` or a table delimiter row (`needsRenderer` in `syntax.ts`, also prefetched at idle when the
+  scratchpad needs it), when one is typed (the widget shows its source until then), or for an export. The stored text is still plain Markdown in
   `scratch`/`notes`, byte for byte what was typed (the editor never re-serializes), so old notes load unchanged. Decorations
   render it in place and show the syntax where the caret is (Obsidian-like): headings, bold/italic/strike, inline code, links,
   bullet and task lists (click a checkbox to toggle), quotes, code fences, rules, GFM tables (rendered when the caret is
   outside), inline `$…$` and block `$$…$$` math (KaTeX, MathML output: no fonts ship; click a formula to edit its source;
   pandoc rules, so `$5 and $10` stays text). Ctrl+B / Ctrl+I wrap the selection; Enter continues lists.
-  Images: paste, drop (the main window has `dragDropEnabled: false` so HTML5 drops reach the page; `main.ts` cancels drops
+  Images: paste, drop (an image saved meanwhile lands where it was pasted: the range is mapped through edits made while it
+  is saved, and never replaces text typed into it; nothing is inserted if the editor closed or another note opened; the main window has `dragDropEnabled: false` so HTML5 drops reach the page; `main.ts` cancels drops
   elsewhere so a file never navigates the app) or the Image button. `scratch_image_save` takes the raw bytes, checks magic
   bytes (PNG, JPEG, GIF, WebP) and ≤ 20 MB, and stores `data_dir()/images/<sha256>.<ext>` (re-saving refreshes the file's
   age; the temp file is created exclusively under an unpredictable name). The note references it Obsidian-style by bare
@@ -187,6 +200,7 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
 
 ### Non-functional
 - **NF-1** Idle CPU ≈ 0%; target RAM < 120 MB total (WebView2 included). Animations (beam, progress) never run in a hidden or minimized window.
+  UI timers (relative times, clocks) use `ticker` (timers/types.ts): they stop while the window is hidden and refresh on show.
 - **NF-2** No telemetry. Network only to the configured mail server (M3), to the allowed HTTPS GitHub release hosts for update checks/downloads (UP-1, can be turned off) and to api.github.com for the About page's changelog (AB-1). OCR and the converter run locally.
 - **NF-3** (v0.6, test-only) Isolated test instance: with `TOOLBELT_DATA_DIR` set (non-empty), that folder replaces `%APPDATA%\Toolbelt` (config, database, scratchpad images) and holds the WebView2 profile (`webview2\`). The instance leaves the real install alone: no single-instance hand-off (it runs beside a running Toolbelt), no global hotkeys (registration reports success), autostart neither read nor written, no update checks and no changelog fetch (no network), no clipboard capture, Windows media sessions never read, and the mail module forced off with Credential Manager never opened (account save/forget refused). Media shows the sessions listed in `<TOOLBELT_DATA_DIR>\fake-media.json` (a JSON array of now-playing objects, current first), only in this mode. `pnpm e2e` builds with `TOOLBELT_REQUIRE_ISOLATION=1`, which makes that exe refuse to start without `TOOLBELT_DATA_DIR`. Not a user feature.
 
@@ -247,7 +261,7 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   dismissed) > a valid verification code > the next running timer (countdown) > the playing track. When the item changes (a new
   code, a newly fired timer, another next timer, another track) it springs open (CSS `linear()` spring on its width, the header's
   title steps aside) to the long text for 4 s, then stays compact while the item is relevant; nothing relevant: no pill. Click:
-  that page in the main window. It ticks once a second only while a timer runs or a code is held, and only while shown.
+  that page in the main window. It ticks once a second only while a timer runs or a code is still valid, and only while shown.
   (v0.6) Fired alarms cannot be hidden by dismissed history; running durations use the elapsed-time countdown and ordering
   from AL-2 even when the wall clock changes.
 - **MD-4** (v0.5) The media progress bar is calm: neutral white (45 % alpha) on a faint track, 2 px, no glow; on hover it grows to

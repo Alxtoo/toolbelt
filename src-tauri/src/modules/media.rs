@@ -22,6 +22,10 @@ pub struct Media {
     subs: Mutex<Vec<(Session, [Option<i64>; 3])>>,
     /// Session id -> (title + artist, cover data URL): a thumbnail is decoded once per track, not on every timeline tick.
     covers: Mutex<HashMap<String, (String, Option<String>)>>,
+    /// Session ids handed out this run (M6: never reused, so a stale row can't control another player).
+    ids: Mutex<Ids<Session>>,
+    /// Last emitted (current session, all sessions): an SMTC event that changes nothing isn't broadcast (L4).
+    last: Mutex<Option<(Option<NowPlaying>, Vec<NowPlaying>)>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -207,28 +211,49 @@ fn read(app: &AppHandle, s: &Session, id: &str, fresh_cover: bool) -> windows::c
     Ok(np)
 }
 
-/// Session ids for these source app ids, in order: the app id, then `id#2`, `id#3`… for repeats.
-// shortcut: repeats are numbered by SMTC order, so when the first of two Chrome tabs closes the other one's id changes
-// (a control sent in that instant can miss); key on the session object if players with several sessions get common.
-fn session_ids(app_ids: &[String]) -> Vec<String> {
-    let mut seen = HashMap::<&str, usize>::new();
-    app_ids
+/// Session ids bound to session identity (`K`: the session object; plain values in tests).
+struct Ids<K> {
+    /// Live sessions and their ids.
+    known: Vec<(K, String)>,
+    /// Sessions seen per source app id this run.
+    seen: HashMap<String, usize>,
+}
+
+impl<K> Default for Ids<K> {
+    fn default() -> Self {
+        Self { known: Vec::new(), seen: HashMap::new() }
+    }
+}
+
+/// Ids for the live sessions `(session, source app id)`, in order. A session keeps its id while it lives; a new one
+/// gets the app id if it is the first of that app this run, else `app#2`, `app#3`… An id is never given to another
+/// session, so a control sent from a row of a closed session finds nothing instead of the session that took its place.
+fn session_ids<K: PartialEq + Clone>(ids: &mut Ids<K>, live: &[(K, String)]) -> Vec<String> {
+    let out = live
         .iter()
-        .map(|a| {
-            let n = seen.entry(a).or_insert(0);
+        .map(|(k, app)| {
+            if let Some((_, id)) = ids.known.iter().find(|(x, _)| x == k) {
+                return id.clone();
+            }
+            let n = ids.seen.entry(app.clone()).or_insert(0);
             *n += 1;
-            if *n == 1 { a.clone() } else { format!("{a}#{n}") }
+            let id = if *n == 1 { app.clone() } else { format!("{app}#{n}") };
+            ids.known.push((k.clone(), id.clone()));
+            id
         })
-        .collect()
+        .collect();
+    ids.known.retain(|(k, _)| live.iter().any(|(x, _)| x == k));
+    out
 }
 
 /// Every session with its id, the current one first.
 fn sessions(app: &AppHandle) -> Vec<(String, Session)> {
     let media = app.state::<Media>();
     let Some(mgr) = media.mgr.get() else { return vec![] };
-    let all: Vec<Session> = mgr.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
-    let app_ids: Vec<String> = all.iter().map(|s| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default()).collect();
-    let mut v: Vec<(String, Session)> = session_ids(&app_ids).into_iter().zip(all).collect();
+    let live: Vec<(Session, String)> = mgr.GetSessions().map(|v| v.into_iter().map(|s| { let a = current_app(&s); (s, a) }).collect()).unwrap_or_default();
+    let ids = session_ids(&mut media.ids.lock().unwrap(), &live);
+    let app_ids: Vec<String> = live.iter().map(|(_, a)| a.clone()).collect();
+    let mut v: Vec<(String, Session)> = ids.into_iter().zip(live.into_iter().map(|(s, _)| s)).collect();
     // GetCurrentSession errors when there is none. Same object if possible, else the first session of that app.
     if let Ok(cur) = mgr.GetCurrentSession() {
         let aumid = cur.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
@@ -246,11 +271,11 @@ fn current(app: &AppHandle) -> Option<Session> {
 }
 
 /// The current session only (flyout, Overview), keyed like in `sessions`.
-fn snapshot(app: &AppHandle, fresh: Option<&str>) -> Result<Option<NowPlaying>, String> {
+fn snapshot(app: &AppHandle) -> Result<Option<NowPlaying>, String> {
     let Some(cur) = current(app) else { return Ok(None) };
     let first = sessions(app).into_iter().next().filter(|(_, s)| *s == cur || current_app(s) == current_app(&cur));
     let (id, s) = first.unwrap_or_else(|| (current_app(&cur), cur));
-    read(app, &s, &id, fresh == Some(id.as_str())).map(Some).map_err(|e| e.to_string())
+    read(app, &s, &id, false).map(Some).map_err(|e| e.to_string())
 }
 
 fn current_app(s: &Session) -> String {
@@ -258,19 +283,51 @@ fn current_app(s: &Session) -> String {
 }
 
 /// All sessions, the current one first. A session that fails to read (e.g. closing) is skipped.
-fn snapshot_all(app: &AppHandle, fresh: Option<&str>) -> Vec<NowPlaying> {
-    sessions(app).iter().filter_map(|(id, s)| read(app, s, id, fresh == Some(id.as_str())).ok()).collect()
+fn snapshot_all(app: &AppHandle) -> Vec<NowPlaying> {
+    sessions(app).iter().filter_map(|(id, s)| read(app, s, id, false).ok()).collect()
 }
 
-/// `fresh`: the session whose track properties changed (its cover is re-read).
-fn emit(app: &AppHandle, fresh: Option<&str>) {
-    match snapshot(app, fresh) {
-        Ok(np) => {
-            let _ = app.emit("media-changed", np);
+/// Rebuilds both snapshots and emits the ones that changed since the last emit.
+fn emit(app: &AppHandle) {
+    let cur = snapshot(app).map_err(|err| crate::logln!("media: {err}")).ok();
+    let all = snapshot_all(app);
+    let media = app.state::<Media>();
+    let mut last = media.last.lock().unwrap();
+    let (old_cur, old_all) = last.take().unzip();
+    // Emitted under the lock, so two racing events can't deliver an older snapshot last.
+    if let Some(c) = &cur {
+        if old_cur.as_ref() != Some(c) {
+            let _ = app.emit("media-changed", c);
         }
-        Err(err) => crate::logln!("media: {err}"),
     }
-    let _ = app.emit("media-sessions-changed", snapshot_all(app, fresh));
+    if old_all.as_ref() != Some(&all) {
+        // No payload: the flyout can listen too, but only main may read every session (media_sessions).
+        let _ = app.emit("media-sessions-changed", ());
+    }
+    *last = Some((cur.or(old_cur).flatten(), all));
+}
+
+/// One session's own event: re-reads only that session (`fresh`: its track changed, re-read the cover) and emits
+/// the snapshots it changes. Falls back to a full rebuild when it isn't in the last snapshot.
+fn emit_one(app: &AppHandle, id: &str, s: &Session, fresh: bool) {
+    // A session that fails to read is closing; SessionsChanged follows.
+    let Ok(np) = read(app, s, id, fresh) else { return };
+    let media = app.state::<Media>();
+    let mut last = media.last.lock().unwrap();
+    let Some((cur, all)) = last.as_mut() else { return };
+    let Some(slot) = all.iter_mut().find(|n| n.id == id) else {
+        drop(last);
+        return emit(app);
+    };
+    if *slot == np {
+        return;
+    }
+    *slot = np.clone();
+    if cur.as_ref().is_some_and(|c| c.id == id) {
+        let _ = app.emit("media-changed", &np);
+        *cur = Some(np);
+    }
+    let _ = app.emit("media-sessions-changed", ());
 }
 
 /// Drops every per-session subscription and subscribes to the current set of sessions, then emits.
@@ -294,23 +351,26 @@ fn resubscribe(app: &AppHandle) {
         media.covers.lock().unwrap().retain(|id, _| list.iter().any(|(i, _)| i == id));
         for (id, s) in list {
             // Handlers only read state (never this lock), so a callback racing this swap can't deadlock.
-            let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
+            let ctx = || (app.clone(), id.clone(), s.clone());
+            let (a1, i1, s1) = ctx();
             let a = s.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
-                emit(&a1, Some(&id));
+                emit_one(&a1, &i1, &s1, true);
                 Ok(())
             })).ok();
+            let (a2, i2, s2) = ctx();
             let b = s.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
-                emit(&a2, None);
+                emit_one(&a2, &i2, &s2, false);
                 Ok(())
             })).ok();
+            let (a3, i3, s3) = ctx();
             let c = s.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
-                emit(&a3, None);
+                emit_one(&a3, &i3, &s3, false);
                 Ok(())
             })).ok();
             subs.push((s, [a, b, c]));
         }
     }
-    emit(app, None);
+    emit(app);
 }
 
 /// Test-only: an isolated instance (`config::isolated`) never reads Windows' sessions; it shows the ones listed in
@@ -338,7 +398,7 @@ pub fn setup(app: &AppHandle) {
         let a = app.clone();
         // Registered for the app's lifetime; the process exit releases it.
         if let Err(err) = mgr.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
-            emit(&a, None);
+            emit(&a);
             Ok(())
         })) {
             crate::logln!("media: CurrentSessionChanged: {err}");
@@ -375,7 +435,7 @@ pub async fn media_state(app: AppHandle) -> R<Option<NowPlaying>> {
     if let Some(f) = fake() {
         return Ok(f.into_iter().next());
     }
-    snapshot(&app, None)
+    snapshot(&app)
 }
 
 /// Every media session, the current one first.
@@ -384,7 +444,7 @@ pub async fn media_sessions(app: AppHandle) -> R<Vec<NowPlaying>> {
     if let Some(f) = fake() {
         return Ok(f);
     }
-    Ok(snapshot_all(&app, None))
+    Ok(snapshot_all(&app))
 }
 
 /// `action`: play_pause | next | prev, on the session with this id.
@@ -540,10 +600,16 @@ mod tests {
     }
 
     #[test]
-    fn session_ids_are_stable_and_unique() {
-        let ids = |v: &[&str]| session_ids(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(ids(&["Spotify.exe", "Chrome", "Chrome", "MSEdge", "Chrome"]), ["Spotify.exe", "Chrome", "Chrome#2", "MSEdge", "Chrome#3"]);
+    fn session_ids_are_stable_and_never_reused() {
+        let mut reg = Ids::default();
+        let mut ids = |v: &[(u32, &str)]| session_ids(&mut reg, &v.iter().map(|(k, a)| (*k, a.to_string())).collect::<Vec<_>>());
+        assert_eq!(ids(&[(1, "Spotify.exe"), (2, "Chrome"), (3, "Chrome"), (4, "MSEdge"), (5, "Chrome")]), ["Spotify.exe", "Chrome", "Chrome#2", "MSEdge", "Chrome#3"]);
+        // M6: the first Chrome session closes; the others keep their ids, and "Chrome" now finds nothing.
+        assert_eq!(ids(&[(3, "Chrome"), (1, "Spotify.exe"), (5, "Chrome")]), ["Chrome#2", "Spotify.exe", "Chrome#3"]);
+        // A new session never takes a freed id.
+        assert_eq!(ids(&[(6, "Chrome"), (3, "Chrome"), (7, "MSEdge")]), ["Chrome#4", "Chrome#2", "MSEdge#2"]);
         assert!(ids(&[]).is_empty());
+        assert_eq!(ids(&[(8, "Spotify.exe")]), ["Spotify.exe#2"]);
     }
 
     #[test]

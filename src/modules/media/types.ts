@@ -65,7 +65,8 @@ function follow<T>(cmd: string, event: string, cb: (v: T) => void): () => void {
     const r = await invoke<T>(cmd);
     if (n === seq) cb(r);
   };
-  const uns = [listen<T>(event, (e) => set(e.payload)), listen('flyout-shown', load)];
+  // A payload-less event (media-sessions-changed: every window can listen) means "changed, fetch it".
+  const uns = [listen<T>(event, (e) => (e.payload == null ? load() : set(e.payload))), listen('flyout-shown', load)];
   // Snapshot only once the listeners are in place, so no change can fall in between.
   Promise.allSettled(uns).then(load);
   return () => uns.forEach((u) => u.then((f) => f()));
