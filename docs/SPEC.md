@@ -99,7 +99,22 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
 
 ### Timers & alarms (M2)
 - **AL-1** Quick-add: `25m`, `10m tea`, `1h30 laundry`, `14:30 meeting`. Windows toast + sound. Persist across restart.
+  (v0.6) Scheduler database failures retry after 1, 2, 4, 8, 16, then at most 30 seconds; they never become an empty-queue wait.
+  Firing and toast delivery are separate persisted states. A failed toast gets three retries (after 1, 2 and 4 seconds);
+  the timer stays fired/red and visible until dismissed even if every attempt fails. Dismiss/Clear cancels retries.
+  Errors go to the existing error output. Delivery is best effort: a crash or DB failure between Windows accepting a toast
+  and recording success can repeat it, within the four-attempt limit. Upgrading does not replay already-fired history.
 - **AL-2** (v0.3) Timers page creator: optional label, preset buttons (1, 5, 10, 15, 25, 45, 60 min) that start at once, an h/m/s duration (max 7 days) and an "alarm at" time (today, or tomorrow if passed). Pending timers and alarms get +1 min / +5 min; timers (not alarms) pause and resume: state `paused`, the time left in `left_ms` (column added by migration), never firing or counting as running while paused; on resume the toast's duration excludes the pause. The flyout tile's "add…" shows the presets above the quick-add field.
+  (v0.6) An alarm resolves the target calendar date using Windows' local time-zone rules for that date. A nonexistent local
+  time advances to the first valid minute after the gap; an ambiguous time uses its first occurrence (if it has passed,
+  use tomorrow, never the second occurrence). The resolved instant is persisted; later time-zone changes do not reinterpret it.
+  Running durations use Windows' monotonic interrupt clock, including sleep/hibernation. Clock changes shift their persisted
+  wall-clock projections, not their remaining time; pause/extend/resume reconcile first. After resume the scheduler reconciles
+  within one second while work is pending (or the DB retry backoff while storage is failing). Toolbelt does not wake the PC.
+  On restart, remaining time is reconstructed from the persisted wall-clock deadline, counting time while closed; an overdue
+  timer fires on startup. Wall-clock changes while Toolbelt is closed necessarily affect that reconstruction.
+  Existing timer rows remain compatible; delivery fields are added by a guarded migration. Lists return all active, paused
+  and fired rows, plus at most the latest 20 dismissed rows. Countdown displays use an elapsed-time snapshot for durations.
 
 ### Gmail verification codes (M3)
 - **MC-1** IMAP IDLE on Gmail (app password, needs Google 2FA). One account. New code visible within 5 s.
@@ -231,6 +246,8 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   code, a newly fired timer, another next timer, another track) it springs open (CSS `linear()` spring on its width, the header's
   title steps aside) to the long text for 4 s, then stays compact while the item is relevant; nothing relevant: no pill. Click:
   that page in the main window. It ticks once a second only while a timer runs or a code is held, and only while shown.
+  (v0.6) Fired alarms cannot be hidden by dismissed history; running durations use the elapsed-time countdown and ordering
+  from AL-2 even when the wall clock changes.
 - **MD-4** (v0.5) The media progress bar is calm: neutral white (45 % alpha) on a faint track, 2 px, no glow; on hover it grows to
   4 px, brightens and shows the handle, so seeking stays discoverable. Seeking itself is unchanged (MD-3).
 - **UI-2** (v0.3) `src/lib/Splitter.svelte`: a draggable column divider (pointer drag, ←/→ keys, double-click resets), width clamped to the page's min/max and persisted per splitter (localStorage). Used by the Clipboard page (collections | list | preview) and the Scratchpad page (notes | editor).

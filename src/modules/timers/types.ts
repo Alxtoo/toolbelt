@@ -8,6 +8,8 @@ export interface Timer {
   created_at: number;
   state: 'active' | 'paused' | 'fired' | 'dismissed';
   left_ms: number | null; // paused: time left
+  remaining_ms?: number | null; // active duration: backend elapsed-time snapshot
+  elapsed_due?: number; // renderer-local monotonic deadline
 }
 
 /** Preset durations in minutes (Timers page creator, flyout tile). */
@@ -21,13 +23,16 @@ export const create = (o: { ms?: number; at?: [number, number]; label?: string }
   invoke('timer_create', { ms: o.ms ?? null, at: o.at ?? null, label: o.label ?? '' });
 
 /** Worth the border beam: fired and not yet dismissed, or running in its last minute. */
-export const urgent = (t: Timer, now: number) => t.state === 'fired' || (t.state === 'active' && t.due_at - now <= 60_000);
+export const urgent = (t: Timer, now: number) => t.state === 'fired' || (t.state === 'active' && remaining(t, now) <= 60_000);
+
+const remaining = (t: Timer, now: number) => t.state === 'paused' ? (t.left_ms ?? 0)
+  : t.kind === 'timer' && t.elapsed_due !== undefined ? t.elapsed_due - performance.now() : t.due_at - now;
 
 export const name = (t: Timer) => t.label || (t.kind === 'alarm' ? 'Alarm' : 'Timer');
 
 /** Countdown: 4:05, 1:02:03. */
 export function left(t: Timer, now: number): string {
-  const ms = t.state === 'paused' ? (t.left_ms ?? 0) : t.due_at - now;
+  const ms = remaining(t, now);
   const s = Math.max(0, Math.ceil(ms / 1000));
   const h = Math.floor(s / 3600);
   const mm = String(Math.floor(s / 60) % 60);
@@ -37,7 +42,11 @@ export function left(t: Timer, now: number): string {
 
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-export const list = () => invoke<Timer[]>('timer_list');
+export const list = async () => {
+  const timers = await invoke<Timer[]>('timer_list');
+  const elapsed = performance.now();
+  return timers.map((t) => t.remaining_ms == null ? t : { ...t, elapsed_due: elapsed + t.remaining_ms });
+};
 
 /** Calls `cb` every second while the window is shown. Hidden windows don't tick: WebView2 still reports them
  * visible, so main.ts marks them `data-hidden` (from Rust) and fires `window-shown`. Returns a stop function. */
