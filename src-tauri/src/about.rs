@@ -118,6 +118,9 @@ pub async fn changelog(cache: State<'_, Changelog>) -> Result<Vec<Release>, Stri
     if let Some(r) = cache.0.lock().unwrap().clone() {
         return Ok(r);
     }
+    if crate::config::isolated() {
+        return Err("No network in an isolated test instance.".into());
+    }
     let r = fetch().await?;
     *cache.0.lock().unwrap() = Some(r.clone());
     Ok(r)

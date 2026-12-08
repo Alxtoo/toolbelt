@@ -237,7 +237,11 @@ fn clear_retry(r: &Result<bool, String>, attempt: u32) -> Option<Duration> {
 }
 
 /// M3-09: account changes only come from the Settings page of the main window, never the flyout.
+/// An isolated test instance refuses them before any network or Credential Manager access.
 fn settings_only(label: &str) -> Result<(), String> {
+    if crate::config::isolated() {
+        return Err(ISOLATED.into());
+    }
     if label == "main" { Ok(()) } else { Err("Not allowed from this window".into()) }
 }
 
@@ -540,7 +544,23 @@ fn toast(app: &AppHandle, sender: &str, copied: bool, expires_ms: i64) -> window
 }
 
 fn entry() -> keyring::Result<keyring::Entry> {
+    entry_unless(crate::config::isolated())
+}
+
+/// The entry belongs to the Windows user, not to a data folder: an isolated test instance never gets it.
+fn entry_unless(isolated: bool) -> keyring::Result<keyring::Entry> {
+    if isolated {
+        return Err(keyring::Error::NoStorageAccess(ISOLATED.into()));
+    }
     keyring::Entry::new(SERVICE, USER)
+}
+
+const ISOLATED: &str = "Gmail is off in an isolated test instance (TOOLBELT_DATA_DIR)";
+
+/// Startup reads the credential only for an enabled module, and never in an isolated test instance.
+/// A module enabled later is started by the next launch (module changes apply after restart).
+fn reads_credential(enabled: bool, isolated: bool) -> bool {
+    enabled && !isolated
 }
 
 /// The entry's value. `validate` already rejects line breaks in both parts.
@@ -794,6 +814,11 @@ pub fn setup(app: &AppHandle) {
         let c = st.config.lock().unwrap();
         (c.enabled("mail"), c.mail_address.clone())
     };
+    if !reads_credential(enabled, crate::config::isolated()) {
+        // Credential Manager isn't read: the config address (display only) says whether an account is set up.
+        app.state::<Mail>().0.lock().unwrap().configured = !shown.is_empty();
+        return;
+    }
     // The credential is the source of truth; the config address only follows it for display.
     let stored = load();
     let email = match &stored {
@@ -809,8 +834,7 @@ pub fn setup(app: &AppHandle) {
     let m = app.state::<Mail>();
     let mut g = m.0.lock().unwrap();
     match stored {
-        Ok(Some((email, pw))) if enabled => start(app, &mut g, email, pw),
-        Ok(Some(_)) => g.configured = true,
+        Ok(Some((email, pw))) => start(app, &mut g, email, pw),
         Ok(None) => {}
         Err(e) => {
             g.conn = Conn::Error;
@@ -1202,6 +1226,16 @@ mod tests {
         assert_eq!(s("\u{200b}\u{200b}", "482913"), "no-reply@example.com", "invisible-only name: the address");
         let raw = format!("From: \"Your code 482913\" <no-reply@x.com>\r\nSubject: Your code 482913\r\nDate: Sat, 06 Dec 2025 11:19:00 +0000\r\n\r\nhi");
         assert_eq!(code_from_message(raw.as_bytes(), NOW), Some(("482913".into(), "Your code •••".into())));
+    }
+
+    /// Credential Manager is read at startup only for an enabled module outside an isolated test instance,
+    /// and an isolated instance can't even open the entry. Never touches the real store.
+    #[test]
+    fn credential_read_only_when_enabled() {
+        assert!(reads_credential(true, false));
+        assert!(!reads_credential(false, false), "a disabled module never reads the credential");
+        assert!(!reads_credential(true, true) && !reads_credential(false, true), "nor does an isolated instance");
+        assert!(matches!(entry_unless(true), Err(keyring::Error::NoStorageAccess(_))));
     }
 
     /// M3-09: only the main window (Settings) may change the account.

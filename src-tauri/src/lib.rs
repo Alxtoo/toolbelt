@@ -166,7 +166,7 @@ fn capture_click_monitor<T>(position: PhysicalPosition<f64>, resolve: impl FnOnc
 }
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
-    let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+    let autostart = autostart_on(app.handle());
     let auto_item = CheckMenuItem::with_id(app, "autostart", "Start with Windows", true, autostart, None::<&str>)?;
     let awake_item = CheckMenuItem::with_id(app, "awake", "Keep awake", true, false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open Toolbelt", true, None::<&str>)?;
@@ -261,7 +261,7 @@ fn register_hotkeys(app: &AppHandle, c: &Config) -> FieldErrors {
     let hs = hotkeys(c);
     let mut errs = check_hotkeys(&hs);
     for h in &hs {
-        if !errs.contains_key(h.field) && app.global_shortcut().register(h.keys.as_str()).is_err() {
+        if !errs.contains_key(h.field) && !register(app, &h.keys) {
             errs.insert(h.field.into(), in_use(h));
         }
     }
@@ -275,12 +275,12 @@ fn swap_hotkeys(app: &AppHandle, off: &[&Hotkey], on: &[&Hotkey]) -> Result<(), 
         let _ = gs.unregister(h.keys.as_str());
     }
     for (i, h) in on.iter().enumerate() {
-        if gs.register(h.keys.as_str()).is_err() {
+        if !register(app, &h.keys) {
             for d in &on[..i] {
                 let _ = gs.unregister(d.keys.as_str());
             }
             for h in off {
-                let _ = gs.register(h.keys.as_str());
+                let _ = register(app, &h.keys);
             }
             return Err(FieldErrors::from([(h.field.into(), in_use(h))]));
         }
@@ -302,7 +302,21 @@ fn on_hotkey(app: &AppHandle, sc: &Shortcut) {
     }
 }
 
+/// Registers a global hotkey. An isolated test instance (`config::isolated`) never does, so it can't take the real
+/// install's keys; it reports success.
+fn register(app: &AppHandle, keys: &str) -> bool {
+    config::isolated() || app.global_shortcut().register(keys).is_ok()
+}
+
+/// "Start with Windows" is the real install's Run entry: an isolated test instance never reads or writes it.
+fn autostart_on(app: &AppHandle) -> bool {
+    !config::isolated() && app.autolaunch().is_enabled().unwrap_or(false)
+}
+
 fn set_autostart(app: &AppHandle, on: bool) -> Result<(), String> {
+    if config::isolated() {
+        return Ok(());
+    }
     let al = app.autolaunch();
     let r = if on { al.enable() } else { al.disable() };
     r.map_err(|e| e.to_string())
@@ -334,7 +348,7 @@ fn settings(app: &AppHandle) -> Settings {
     let (config, hotkey_errors) = (st.config.lock().unwrap().clone(), st.hotkey_errors.lock().unwrap().clone());
     let light = light(&config);
     let config_problem = config::problem();
-    Settings { config, start_with_windows: app.autolaunch().is_enabled().unwrap_or(false), hotkey_errors, glass: glass(), light, config_problem }
+    Settings { config, start_with_windows: autostart_on(app), hotkey_errors, glass: glass(), light, config_problem }
 }
 
 #[tauri::command]
@@ -506,7 +520,7 @@ fn save_settings(app: AppHandle, st: State<AppState>, patch: Patch) -> Result<Se
         }
         let mut errs = p.kept;
         for h in p.retry {
-            if app.global_shortcut().register(h.keys.as_str()).is_err() {
+            if !register(&app, &h.keys) {
                 errs.insert(h.field.into(), in_use(h));
             }
         }
@@ -534,13 +548,29 @@ fn hide_flyout(app: AppHandle) {
 }
 
 pub fn run() {
+    let isolated = config::isolated();
+    // An e2e build (compiled with TOOLBELT_REQUIRE_ISOLATION set, see scripts/e2e.mjs) never runs on real data.
+    if option_env!("TOOLBELT_REQUIRE_ISOLATION").is_some() && !isolated {
+        eprintln!("This test build only runs with TOOLBELT_DATA_DIR set.");
+        std::process::exit(2);
+    }
     log::init(config::data_dir().join("logs"));
-    let cfg = config::load();
+    let mut cfg = config::load();
+    let mut builder = tauri::Builder::default();
+    let mut context = tauri::generate_context!();
+    if isolated {
+        config::isolate(&mut cfg);
+        // The windows are built in setup with their WebView2 data (localStorage…) in the test folder, not the real
+        // install's %LOCALAPPDATA%\dev.toolbelt.app.
+        context.config_mut().app.windows.iter_mut().for_each(|w| w.create = false);
+    } else {
+        // An isolated test instance runs beside the real one instead of handing off to it.
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| show_flyout(app)));
+    }
     let conn = Connection::open(config::data_dir().join("toolbelt.db")).expect("open toolbelt.db");
     // BK-1: before any module migrates its tables.
     let backed_up = backup::at_startup(&conn, &backup::dir(&config::data_dir()), env!("CARGO_PKG_VERSION"), log::now_secs());
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_flyout(app)))
+    builder
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
@@ -646,7 +676,12 @@ pub fn run() {
             data::data_open,
             data::log_frontend_error,
         ])
-        .setup(|app| {
+        .setup(move |app| {
+            if isolated {
+                for w in app.config().app.windows.clone() {
+                    tauri::WebviewWindowBuilder::from_config(app.handle(), &w)?.data_directory(config::data_dir().join("webview2")).build()?;
+                }
+            }
             // Windows created on a monitor with another scale than the one their size was computed for
             // (e.g. launched from a 150% screen) start too small: re-apply the logical sizes there.
             for (label, (lw, lh)) in [("flyout", FLYOUT_SIZE), ("main", MAIN_SIZE)] {
@@ -704,7 +739,7 @@ pub fn run() {
             }
             _ => {}
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Toolbelt")
         .run(|_, event| {
             if let tauri::RunEvent::ExitRequested { api, .. } = event {

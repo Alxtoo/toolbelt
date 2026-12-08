@@ -353,7 +353,8 @@ pub fn setup(app: &AppHandle) {
         keys
     };
     app.manage(keys);
-    let listen = app.state::<AppState>().config.lock().unwrap().enabled("clipboard");
+    // An isolated test instance never records the user's real clipboard.
+    let listen = app.state::<AppState>().config.lock().unwrap().enabled("clipboard") && !crate::config::isolated();
     let app = app.clone();
     // The window is created even when capture is off: it owns private writes (mail codes, MC-5).
     win::start_listener(listen, move |cap| {

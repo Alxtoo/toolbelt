@@ -101,12 +101,31 @@ impl Config {
     }
 }
 
-/// %APPDATA%\Toolbelt, created on first use.
+/// Test-only switch (SPEC "Isolated test instance"): `TOOLBELT_DATA_DIR` set and non-empty. That folder replaces
+/// %APPDATA%\Toolbelt, and the instance leaves the user's real install alone (no single-instance hand-off, hotkeys,
+/// autostart, update checks, changelog fetch, clipboard capture, Credential Manager or Windows media sessions).
+pub fn isolated_dir() -> Option<PathBuf> {
+    std::env::var_os("TOOLBELT_DATA_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+pub fn isolated() -> bool {
+    isolated_dir().is_some()
+}
+
+/// %APPDATA%\Toolbelt (or the isolated test folder), created on first use.
 pub fn data_dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| ".".into());
-    let dir = base.join("Toolbelt");
+    let dir = isolated_dir().unwrap_or_else(|| {
+        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| ".".into());
+        base.join("Toolbelt")
+    });
     let _ = std::fs::create_dir_all(&dir);
     dir
+}
+
+/// An isolated instance never starts the mail module nor checks for updates, whatever its config says.
+pub fn isolate(c: &mut Config) {
+    c.modules.insert("mail".into(), false);
+    c.check_updates = false;
 }
 
 fn path() -> PathBuf {
@@ -207,6 +226,15 @@ mod tests {
         assert_eq!(theme("bold"), "bold");
         assert_eq!(c.mode, "system", "an older config.toml follows Windows");
         assert_eq!((mode("light").as_str(), mode("dark").as_str(), mode("sepia").as_str()), ("light", "dark", "system"));
+    }
+
+    #[test]
+    fn isolation_forces_mail_and_updates_off() {
+        let mut c = Config::default();
+        assert!(c.enabled("mail") && c.check_updates);
+        isolate(&mut c);
+        assert!(!c.enabled("mail") && !c.check_updates);
+        assert!(c.enabled("clipboard"), "other modules untouched");
     }
 
     #[test]
