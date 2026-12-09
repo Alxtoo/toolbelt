@@ -46,10 +46,11 @@ other animations ≤ 120 ms.
   download line, "Testing the login…"); it runs only while the class is on (~30 fps steps).
 - **Island** (`lib/Island.svelte`, priority in `lib/island.ts`): see FL-1.
 **Icons** render crisp at any scaling: `lib/Icon.svelte` draws Fluent UI System Icons (regular), which Microsoft
-draws by hand for several pixel grids (16, 20, 24, 28, 32, 48; some icons also 12), and never scales them. For a requested size
-(CSS px) it picks the icon's grid nearest to size × devicePixelRatio device pixels (a tie goes to the larger) and draws it at
-grid / devicePixelRatio CSS px, so 1 SVG unit = 1 device pixel (16 at 125 % → the 20 grid, 16 CSS px; 12 at 125 % → the 16
-grid, 12.8 CSS px). The box may therefore be a little off the requested size. Replaces 0.6's Lucide icons hinted onto the
+draws by hand for several pixel grids, and never scales them. Only the grids every icon has are used (16, 20, 24, plus 48
+for big placeholders), so a row of icons never mixes grids. For a requested size (CSS px) the box is size × devicePixelRatio
+rounded to whole device pixels; the grid nearest to it is drawn 1 SVG unit = 1 device pixel, centred in the box by whole
+device pixels and allowed to spill over a little (12 at 100 % → the 16 grid, 2 px past each side; 20 at 150 % → the 24 grid
+in a 30 px box). Labels next to icons therefore always line up. Replaces 0.6's Lucide icons hinted onto the
 device grid (`lib/hint.ts`), which still looked soft or distorted. Only the icons named in `lib/icons.ts` are bundled (raw
 SVG via `import.meta.glob`); `scripts/icons-fluent.test.mjs` checks the names and the size rule. Default size 16 (sidebar 20).
 The beam costs ~5-10 % of one core per window while shown,
