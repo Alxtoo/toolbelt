@@ -172,28 +172,47 @@ fn scrub_with(msg: &str, names: &[String]) -> String {
     words.join(" ").chars().take(MAX_LINE).collect()
 }
 
+/// An error message reduced to its kind for the log (R2-07): the text before the first `:` or path separator, so a
+/// quoted path (SQLite's `VACUUM INTO` error names the destination) never follows.
+pub fn category(e: &str) -> &str {
+    e.split([':', '\\', '/']).next().unwrap_or("").trim()
+}
+
 /// Every `\Users\<name>` (either slash, any case) -> `\Users\<user>`, for a known name that may contain spaces (the
-/// per-word `user_dir` below would only catch its first word).
+/// per-word `user_dir` below would only catch its first word). Compared char by char in the message itself (R2-07): no
+/// byte offsets of a lowercased copy, whose length can differ.
 fn replace_user(msg: &str, name: &str) -> String {
-    ['\\', '/'].into_iter().fold(msg.to_string(), |m, sep| {
-        let lower = m.to_lowercase();
-        if lower.len() != m.len() {
-            return m; // lowercasing changed byte offsets: leave it to user_dir
-        }
-        let key = format!("{sep}users{sep}{}", name.to_lowercase());
-        let (mut out, mut last) = (String::new(), 0);
-        for (i, _) in lower.match_indices(&key) {
-            let end = i + key.len();
-            let boundary = lower[end..].chars().next().is_none_or(|c| matches!(c, '\\' | '/' | '"' | '\'') || c.is_whitespace());
-            if i >= last && boundary {
-                out.push_str(&m[last..i]);
+    let (mut out, mut rest) = (String::with_capacity(msg.len()), msg);
+    while let Some(c) = rest.chars().next() {
+        let hit = ['\\', '/'].into_iter().find_map(|sep| {
+            let n = prefix_ci(rest, &format!("{sep}users{sep}{name}"))?;
+            rest[n..].chars().next().is_none_or(|c| matches!(c, '\\' | '/' | '"' | '\'') || c.is_whitespace()).then_some((sep, n))
+        });
+        let n = match hit {
+            Some((sep, n)) => {
                 out.push_str(&format!("{sep}Users{sep}<user>"));
-                last = end;
+                n
             }
+            None => {
+                out.push(c);
+                c.len_utf8()
+            }
+        };
+        rest = &rest[n..];
+    }
+    out
+}
+
+/// Byte length of the start of `s` that equals `key` case-insensitively (char by char), if it does.
+fn prefix_ci(s: &str, key: &str) -> Option<usize> {
+    let mut it = s.char_indices();
+    for k in key.chars() {
+        let (_, c) = it.next()?;
+        if !c.to_lowercase().eq(k.to_lowercase()) {
+            return None;
         }
-        out.push_str(&m[last..]);
-        out
-    })
+    }
+    Some(it.next().map_or(s.len(), |(i, _)| i))
 }
 
 /// `C:\Users\<name>\…` -> `C:\Users\<user>\…` (a path in an OS error names the account).
@@ -281,6 +300,13 @@ mod tests {
         assert_eq!(scrub_with(r"can't open C:\Users\John Q Smith\AppData\x", &names), r"can't open C:\Users\<user>\AppData\x");
         assert_eq!(scrub_with("at c:/users/john q smith/x and C:\\Users\\John Q Smith", &names), r"at c:/Users/<user>/x and C:\Users\<user>");
         assert_eq!(scrub_with(r"C:\Users\John Q Smithers\x", &names), r"C:\Users\<user> Q Smithers\x", "another account: first word only");
+        // R2-07: text whose lowercase has another byte length (İ, ẞ) no longer disables the whole-name match.
+        assert_eq!(scrub_with(r"İ ẞ C:\Users\John Q Smith\x", &names), r"İ ẞ C:\Users\<user>\x");
+        let names = ["Ångström Öz".to_string()];
+        assert_eq!(scrub_with(r"İ at c:\users\ÅNGSTRÖM ÖZ\x", &names), r"İ at c:\Users\<user>\x", "non-ASCII name, any case");
+        assert_eq!(category(r"VACUUM INTO failed: unable to open database: C:\Users\x\out.db"), "VACUUM INTO failed");
+        assert_eq!(category(r"can't create the export folder: Access is denied. (os error 5)"), "can't create the export folder");
+        assert_eq!(category(r"\\server\share\Hunter2 secret"), "");
     }
 
     /// A known secret pushed through the real error paths (config parse, logln with wrapped errors, frontend
@@ -294,13 +320,24 @@ mod tests {
         let _ = crate::config::parse(&format!("history_limit = \"{S}\"\n"));
         let _ = crate::config::parse(&format!("history_limit = 1\n{S} = = 3\n"));
         crate::logln!("mail: login failed: server said \"{S}\" for {S}@gmail.com via https://x.test/{S}");
-        let known = |f: &str| f == "assets/index-B1x.js";
-        crate::data::log_frontend(&format!("Error {S}"), &format!("note text {S}"), known);
-        crate::data::log_frontend(S, &format!("assets/{S}-B1x.js:1:2"), known);
-        crate::data::log_frontend("TypeError", "assets/index-B1x.js:12:345", known);
+        crate::data::log_frontend(&format!("Error {S}"), &format!("note text {S}"));
+        crate::data::log_frontend(S, &format!("assets/{S}-B1xabcde.js:1:2"));
+        crate::data::log_frontend("TypeError", "assets/index-B1xabcde.js:12:345");
+        // R2-07: export and backup failures whose error quotes the destination (SQLite's VACUUM INTO does).
+        let dest = std::env::temp_dir().join(format!("{S} dir")).join("toolbelt.db");
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        let err = crate::backup::snapshot(&c, &dest).unwrap_err();
+        assert!(err.contains(S), "the error itself names the path: {err}");
+        crate::logln!("export failed: {}", category(&err));
+        let blocker = std::env::temp_dir().join(format!("tb-{S}-{}", std::process::id()));
+        std::fs::write(&blocker, "a file where the backups folder should be").unwrap();
+        c.execute_batch("CREATE TABLE t(x)").unwrap();
+        assert!(!crate::backup::at_startup(&c, &blocker.join("backups"), "0.6.0", 0).ok());
+        std::fs::remove_file(&blocker).unwrap();
         crate::log_hotkey_errors(&[("ocr_hotkey".to_string(), format!("Ctrl+{S} (copy text from screen) is not a valid hotkey"))].into());
         let profile = std::env::var("USERPROFILE").unwrap_or_default();
         crate::logln!("backup: can't open {profile}\\AppData\\Roaming\\Toolbelt\\x.db");
+        crate::logln!("İ backup: can't open {profile}\\AppData\\x.db");
         let _ = std::panic::catch_unwind(|| panic!("clipboard text: {}", S));
         let _ = std::panic::catch_unwind(|| panic!("literal panic"));
         *LOG.lock().unwrap() = None; // closes the file before reading/removing it
@@ -309,8 +346,8 @@ mod tests {
         let log = read_all(&d);
         assert!(!log.contains(S), "{log}");
         for ctx in ["config.toml invalid at line 1", "config.toml invalid at line 2", "mail: login failed", "frontend: Error at unknown",
-                    "frontend: TypeError at assets/index-B1x.js:12:345", "hotkeys: ocr_hotkey not registered", r"\Users\<user>\AppData",
-                    "(message not logged)", "literal panic"] {
+                    "frontend: TypeError at index.js:12:345", "hotkeys: ocr_hotkey not registered", r"\Users\<user>\AppData",
+                    "(message not logged)", "literal panic", "export failed: VACUUM INTO failed", "backup FAILED (before migrating): can't create the backups folder"] {
             assert!(log.contains(ctx), "missing {ctx:?} in {log}");
         }
         assert_eq!(log.matches("frontend: Error at unknown").count(), 2);

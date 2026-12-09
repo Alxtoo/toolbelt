@@ -13,6 +13,7 @@
     "allow-get-settings",
     "allow-open-main",
     "allow-hide-flyout",
+    "allow-paste-session",
     "allow-clip-list",
     "allow-clip-delete",
     "allow-clip-pin",

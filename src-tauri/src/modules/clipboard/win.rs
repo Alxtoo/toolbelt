@@ -368,6 +368,8 @@ pub enum PasteBlock {
     NotFocused,
     /// The clipboard no longer holds the item we wrote (another copy, e.g. a mail code, landed meanwhile).
     ClipboardChanged,
+    /// R2-01: the flyout session ended or a newer one opened before the paste got there: no window is touched.
+    Superseded,
 }
 
 /// Ctrl+V is sent only into the intended window and only while the clipboard still holds our write.

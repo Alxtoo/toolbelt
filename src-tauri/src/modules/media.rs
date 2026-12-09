@@ -294,14 +294,14 @@ fn emit(app: &AppHandle) {
     let media = app.state::<Media>();
     let mut last = media.last.lock().unwrap();
     let (old_cur, old_all) = last.take().unzip();
-    // Emitted under the lock, so two racing events can't deliver an older snapshot last.
+    // No payloads (R2-02): any window can listen, and a cached "current" can be stale; each window re-reads what it may
+    // (media_state, media_sessions). Emitted under the lock, so two racing events can't arrive out of order.
     if let Some(c) = &cur {
         if old_cur.as_ref() != Some(c) {
-            let _ = app.emit("media-changed", c);
+            let _ = app.emit("media-changed", ());
         }
     }
     if old_all.as_ref() != Some(&all) {
-        // No payload: the flyout can listen too, but only main may read every session (media_sessions).
         let _ = app.emit("media-sessions-changed", ());
     }
     *last = Some((cur.or(old_cur).flatten(), all));
@@ -324,7 +324,7 @@ fn emit_one(app: &AppHandle, id: &str, s: &Session, fresh: bool) {
     }
     *slot = np.clone();
     if cur.as_ref().is_some_and(|c| c.id == id) {
-        let _ = app.emit("media-changed", &np);
+        let _ = app.emit("media-changed", ());
         *cur = Some(np);
     }
     let _ = app.emit("media-sessions-changed", ());
@@ -438,13 +438,14 @@ pub async fn media_state(app: AppHandle) -> R<Option<NowPlaying>> {
     snapshot(&app)
 }
 
-/// Every media session, the current one first.
+/// Every media session, the current one first: the snapshot the events maintain (R2-09), rebuilt only before the first.
 #[tauri::command]
 pub async fn media_sessions(app: AppHandle) -> R<Vec<NowPlaying>> {
     if let Some(f) = fake() {
         return Ok(f);
     }
-    Ok(snapshot_all(&app))
+    let kept = app.state::<Media>().last.lock().unwrap().as_ref().map(|(_, all)| all.clone());
+    Ok(kept.unwrap_or_else(|| snapshot_all(&app)))
 }
 
 /// `action`: play_pause | next | prev, on the session with this id.

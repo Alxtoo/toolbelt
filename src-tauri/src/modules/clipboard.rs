@@ -200,14 +200,27 @@ pub fn encrypt_legacy(conn: &Connection, keys: &Keys) -> Result<(usize, usize), 
     encrypt_legacy_until(conn, keys, usize::MAX)
 }
 
-/// `encrypt_legacy` on the live database, then (when it sealed anything) VACUUM once and truncate a WAL, so no copy of
-/// the old plaintext stays in the file (the rebuild and the updates freed pages that held it).
-fn seal_legacy(conn: &Connection, keys: &Keys) -> Result<(usize, usize), String> {
-    let r = encrypt_legacy(conn, keys)?;
-    if r.0 > 0 {
-        conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").map_err(|e| format!("sealed, but compacting failed: {e}"))?;
+/// `meta` key set in the sealing transaction: the file may still hold the old plaintext (freed pages, WAL) until
+/// `compact_pending` has run VACUUM and truncated the WAL.
+const COMPACT_PENDING: &str = "clip_compact_pending";
+
+/// R2-03: VACUUM once and truncate a WAL after sealing, so no copy of the old plaintext stays in the file (the rebuild and
+/// the updates freed pages that held it). Runs while the flag set with the seal is there, so an interrupted or failed
+/// compaction is retried at the next start; the flag is cleared only once both steps worked. Ok(true): compacted now.
+fn compact_pending(conn: &Connection) -> Result<bool, String> {
+    let e = |e: rusqlite::Error| e.to_string();
+    let has_meta: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')", [], |r| r.get(0)).map_err(e)?;
+    if !has_meta || !conn.query_row("SELECT EXISTS(SELECT 1 FROM meta WHERE key = ?1)", [COMPACT_PENDING], |r| r.get::<_, bool>(0)).map_err(e)? {
+        return Ok(false);
     }
-    Ok(r)
+    conn.execute_batch("VACUUM").map_err(|err| format!("VACUUM failed: {err}"))?;
+    // (busy, log frames, checkpointed frames); busy = 1: a reader kept it from finishing, the WAL may still hold plaintext.
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0)).map_err(e)?;
+    if busy != 0 {
+        return Err("WAL checkpoint busy".into());
+    }
+    conn.execute("DELETE FROM meta WHERE key = ?1", [COMPACT_PENDING]).map_err(e)?;
+    Ok(true)
 }
 
 /// `crash_after`: tests simulate an interruption after that many rows.
@@ -261,6 +274,11 @@ fn encrypt_legacy_until(conn: &Connection, keys: &Keys, crash_after: usize) -> R
         )
         .map_err(e)?;
         sealed += 1;
+    }
+    if sealed > 0 {
+        // Same transaction as the seal (R2-03): committed sealed rows always come with a pending compaction.
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)").map_err(e)?;
+        tx.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?1, '1')", [COMPACT_PENDING]).map_err(e)?;
     }
     tx.commit().map_err(e)?;
     Ok((sealed, skipped))
@@ -356,12 +374,18 @@ pub fn setup(app: &AppHandle) {
         // In place only once this start's backup is safe (BK-1): the backup still has the plaintext rows.
         let backed_up = app.try_state::<crate::backup::Startup>().is_some_and(|s| s.0.ok());
         if legacy > 0 && keys.ready() && backed_up {
-            match seal_legacy(&conn, &keys) {
+            match encrypt_legacy(&conn, &keys) {
                 Ok((n, skipped)) => logln!("clipboard: encrypted {n} item(s) from before 0.6, {skipped} unreadable left as they are"),
                 Err(err) => logln!("clipboard: encrypting old items failed, will retry next start: {err}"),
             }
         } else if legacy > 0 {
             logln!("clipboard: {legacy} item(s) from before 0.6 stay unencrypted until a start with a good backup and a key");
+        }
+        // After sealing now, or retrying one an earlier start sealed but couldn't compact.
+        match compact_pending(&conn) {
+            Ok(true) => logln!("clipboard: compacted the database after encrypting old items"),
+            Ok(false) => {}
+            Err(err) => logln!("clipboard: compacting after encryption failed, will retry next start: {err}"),
         }
         keys
     };
@@ -457,30 +481,46 @@ pub fn clip_copy(db: State<Db>, keys: State<Keys>, id: i64) -> R<()> {
 /// right before sending); otherwise nothing is sent, a toast says why, and the item stays on the clipboard.
 /// `session` is the flyout session (the `flyout-shown` payload) the click came from: the target is claimed at entry,
 /// once, and only while that session is still open, so a delayed call can't paste into an older or newer target.
+/// R2-01: the session is carried to the end. A stale call touches nothing; the flyout is hidden only if that session is
+/// still open after the clipboard write, and the refocus and Ctrl+V happen only while no newer flyout has opened.
 #[tauri::command]
 pub async fn clip_paste(app: AppHandle, id: i64, session: u64) -> R<()> {
-    let target = app.state::<AppState>().paste.lock().unwrap().claim(session);
+    let state = app.state::<AppState>();
+    let Some(target) = state.paste.lock().unwrap().claim(session) else { return Ok(()) };
     let cap = load(&app.state::<Db>().0.lock().unwrap(), &app.state::<Keys>(), id)?;
     let ours = win::write(&cap)?;
-    crate::hide_flyout_now(&app);
-    if target != 0 {
-        win::focus(target);
-        for _ in 0..30 {
-            if win::foreground() == target {
-                break;
+    let block = match crate::hide_flyout_for(&app, session) {
+        None => Err(win::PasteBlock::Superseded),
+        Some(marker) => {
+            let unchanged = || state.paste.lock().unwrap().unchanged(marker);
+            if target != 0 && unchanged() {
+                win::focus(target);
+                for _ in 0..30 {
+                    if win::foreground() == target {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(30)).await; // let the target settle its focus
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            // Checked and sent under the lock: a flyout opening now waits until Ctrl+V is out.
+            let p = state.paste.lock().unwrap();
+            let r = if p.unchanged(marker) { win::paste_guard(target, win::foreground(), ours, win::sequence()) } else { Err(win::PasteBlock::Superseded) };
+            if r.is_ok() {
+                win::send_ctrl_v();
+            }
+            r
         }
-        tokio::time::sleep(std::time::Duration::from_millis(30)).await; // let the target settle its focus
-    }
-    match win::paste_guard(target, win::foreground(), ours, win::sequence()) {
-        Ok(()) => win::send_ctrl_v(),
+    };
+    match block {
+        Ok(()) => {}
         Err(why) => {
             logln!("clipboard: paste not sent ({why:?})");
             let body = match why {
                 win::PasteBlock::NoTarget => "No window to paste into.",
                 win::PasteBlock::NotFocused => "Couldn't switch back to the window.",
                 win::PasteBlock::ClipboardChanged => "The clipboard changed in the meantime.",
+                win::PasteBlock::Superseded => "The flyout was closed or reopened first.",
             };
             let xml = format!(
                 r#"<toast><visual><binding template="ToastGeneric"><text>Not pasted</text><text>{body} The item is on the clipboard: press Ctrl+V.</text></binding></visual><audio silent="true"/></toast>"#
@@ -891,8 +931,50 @@ mod tests {
         let c = Connection::open(&path).unwrap();
         migrate(&c).unwrap();
         let k = crypt::test_keys(&c);
-        assert_eq!(seal_legacy(&c, &k).unwrap(), (1, 0));
+        assert_eq!(encrypt_legacy(&c, &k).unwrap(), (1, 0));
+        assert_eq!(compact_pending(&c), Ok(true));
         assert_eq!(list(&c, &k, "", "recent").unwrap()[0].text.get(..secret.len()), Some(secret), "still readable");
+        drop(c);
+        for f in std::fs::read_dir(&d).unwrap().flatten() {
+            let bytes = std::fs::read(f.path()).unwrap();
+            assert!(!has(&bytes, secret), "plaintext left in {:?}", f.file_name());
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// R2-03: the seal commits a pending compaction with it; a compaction that fails (here: a reader keeps the WAL
+    /// checkpoint busy) leaves it pending, the next start retries it, and only a complete one clears it.
+    #[test]
+    fn failed_compaction_is_retried() {
+        let d = crate::log::test_dir("cb5-retry");
+        let path = d.join("toolbelt.db");
+        let secret = "LEGACY-PLAIN-7734";
+        {
+            let c = Connection::open(&path).unwrap();
+            c.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())).unwrap();
+            c.execute_batch(&format!(
+                "CREATE TABLE clips(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, html TEXT, data BLOB,
+                                    pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+                 INSERT INTO clips(kind, text, created_at) VALUES ('text', '{secret} {pad}', 1);",
+                pad = "x".repeat(3000)
+            ))
+            .unwrap();
+        }
+        let c = Connection::open(&path).unwrap();
+        migrate(&c).unwrap();
+        let k = crypt::test_keys(&c);
+        assert_eq!(compact_pending(&c), Ok(false), "nothing sealed yet");
+        let reader = Connection::open(&path).unwrap();
+        reader.execute_batch("BEGIN; SELECT count(*) FROM clips;").unwrap(); // holds a read snapshot
+        assert_eq!(encrypt_legacy(&c, &k).unwrap(), (1, 0));
+        assert!(compact_pending(&c).is_err(), "checkpoint busy is a failure, not success");
+        let pending = |c: &Connection| c.query_row("SELECT count(*) FROM meta WHERE key = ?1", [COMPACT_PENDING], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(pending(&c), 1, "still pending: zero legacy rows left, yet the retry isn't lost");
+        assert_eq!(c.query_row("SELECT count(*) FROM clips WHERE v = 0", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        drop(reader);
+        assert_eq!(compact_pending(&c), Ok(true), "the next start retries");
+        assert_eq!(pending(&c), 0);
+        assert_eq!(compact_pending(&c), Ok(false), "done once");
         drop(c);
         for f in std::fs::read_dir(&d).unwrap().flatten() {
             let bytes = std::fs::read(f.path()).unwrap();

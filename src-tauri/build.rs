@@ -5,6 +5,7 @@ const COMMANDS: &[&str] = &[
     "save_settings",
     "open_main",
     "hide_flyout",
+    "paste_session",
     "clip_list",
     "clip_detail",
     "clip_image",

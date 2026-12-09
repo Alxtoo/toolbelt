@@ -5,7 +5,7 @@
   import Icon from './Icon.svelte';
 
   type Info = { backup: 'taken' | 'not_needed' | 'failed'; backup_error: string | null; backups: number; newest: string | null };
-  type Summary = { path: string; notes: number; images: number; clips: number; skipped_images: number };
+  type Summary = { path: string; notes: number; images: number; clips: number; skipped_images: number; staging_left: boolean };
 
   let info = $state<Info | null>(null);
   let withClips = $state(false);
@@ -24,7 +24,8 @@
       if (s) {
         const clips = withClips ? `, ${s.clips} clipboard items` : '';
         const skipped = s.skipped_images ? ` (${s.skipped_images} missing image${s.skipped_images > 1 ? 's' : ''} skipped)` : '';
-        msg = { ok: true, text: `Exported ${s.notes} notes, ${s.images} images${clips}${skipped} to ${s.path}` };
+        const left = s.staging_left ? ' A temporary copy in the Toolbelt data folder could not be removed; it is removed at the next start.' : '';
+        msg = { ok: true, text: `Exported ${s.notes} notes, ${s.images} images${clips}${skipped} to ${s.path}.${left}` };
       }
     } catch (e) {
       msg = { ok: false, text: `Export failed: ${e}` };

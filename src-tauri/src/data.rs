@@ -40,6 +40,8 @@ pub struct Summary {
     clips: usize,
     /// Images that couldn't be copied (missing or damaged): listed by count, the export goes on.
     skipped_images: usize,
+    /// R2-05: the private staging copy couldn't be removed (retried at the next start).
+    staging_left: bool,
 }
 
 fn io(what: &str) -> impl Fn(std::io::Error) -> String + '_ {
@@ -158,8 +160,31 @@ pub struct Sources<'a> {
     pub staging: &'a Path,
 }
 
+/// `%APPDATA%\Toolbelt\export-staging`: the export's private work folder (`Sources::staging`).
+pub fn staging_dir() -> PathBuf {
+    config::data_dir().join("export-staging")
+}
+
+/// R2-05: removes `dir` (an export's staging copy can hold pre-0.6 clipboard plaintext), retrying briefly while another
+/// process (an indexer, an antivirus scan) holds a file in it. Ok when it's gone.
+pub fn remove_staging(dir: &Path) -> std::io::Result<()> {
+    let mut r = Ok(());
+    for wait in [0, 50, 100, 200, 400] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        r = match std::fs::remove_dir_all(dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            r => r,
+        };
+        if r.is_ok() {
+            break;
+        }
+    }
+    r
+}
+
 /// Exports into a new folder `Toolbelt export <stamp>` in `parent` (built as `….partial`, renamed when complete;
-/// removed on failure: we created it, so nothing of the user's is in it). The staging folder is removed either way.
+/// removed on failure: we created it, so nothing of the user's is in it). The staging folder is removed either way;
+/// if that fails, the result says so (and the next start removes it).
 pub fn export(src: &Sources, parent: &Path, include_clips: bool, now: u64) -> Result<Summary, String> {
     let name = format!("Toolbelt export {}", crate::log::stamp(now));
     let fin = parent.join(&name);
@@ -176,8 +201,15 @@ pub fn export(src: &Sources, parent: &Path, include_clips: bool, now: u64) -> Re
         }
         r
     });
-    let _ = std::fs::remove_dir_all(&stage);
-    r
+    let left = remove_staging(&stage).is_err();
+    if left {
+        logln!("export: couldn't remove the staging copy, removed at the next start");
+    }
+    match r {
+        Ok(s) => Ok(Summary { staging_left: left, ..s }),
+        Err(e) if left => Err(format!("{e} (and the private staging copy couldn't be removed: it is removed at the next start)")),
+        Err(e) => Err(e),
+    }
 }
 
 fn export_into(src: &Sources, stage: &Path, work: &Path, fin: &Path, include_clips: bool) -> Result<Summary, String> {
@@ -307,12 +339,12 @@ pub async fn data_export(app: AppHandle, include_clipboard: bool) -> Result<Opti
     });
     let Some(parent) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else { return Ok(None) };
     let db = app.state::<Db>();
-    let staging = config::data_dir().join("export-staging");
+    let staging = staging_dir();
     let src = Sources { db: &db.0, keys: &app.state::<Keys>(), config: &config::data_dir().join("config.toml"), images: &images::dir(), staging: &staging };
     let r = export(&src, &parent, include_clipboard, crate::log::now_secs());
     match &r {
         Ok(s) => logln!("export: done ({} notes, {} images, {} clips, {} images skipped)", s.notes, s.images, s.clips, s.skipped_images),
-        Err(e) => logln!("export failed: {e}"),
+        Err(e) => logln!("export failed: {}", crate::log::category(e)), // R2-07: the error can quote the destination path
     }
     r.map(Some)
 }
@@ -334,14 +366,14 @@ pub fn data_open(what: String) -> Result<(), String> {
 }
 
 /// Frontend uncaught errors (LG-1): never the message (it can quote user content), and nothing the page chose freely:
-/// a fixed error category and a bundled script's name with line:col (`known`: the app ships that file).
+/// a fixed error category and one of this app's chunk names with line:col.
 #[tauri::command]
-pub fn log_frontend_error(app: AppHandle, kind: String, at: String) {
-    log_frontend(&kind, &at, |f| app.asset_resolver().get(f.to_string()).is_some());
+pub fn log_frontend_error(kind: String, at: String) {
+    log_frontend(&kind, &at);
 }
 
-pub(crate) fn log_frontend(kind: &str, at: &str, known: impl Fn(&str) -> bool) {
-    logln!("frontend: {} at {}", frontend_kind(kind), frontend_at(at, known));
+pub(crate) fn log_frontend(kind: &str, at: &str) {
+    logln!("frontend: {} at {}", frontend_kind(kind), frontend_at(at));
 }
 
 /// JavaScript's own error constructors; anything else is logged as "Error".
@@ -351,14 +383,22 @@ fn frontend_kind(kind: &str) -> &'static str {
     JS_ERRORS.into_iter().find(|&k| k == kind).unwrap_or("Error")
 }
 
-/// `assets/<name>.js:<line>:<col>` for a script the app ships, else "unknown".
-fn frontend_at(at: &str, known: impl Fn(&str) -> bool) -> String {
+/// This app's own Vite chunks (`assets/<name>-<hash>.js`: the entry and the dynamic imports in src/).
+const CHUNKS: [&str; 5] = ["index", "editor", "markdown", "export", "DataSettings"];
+
+/// R2-06: `<chunk>.js:<line>:<col>` for one of `CHUNKS` (hash dropped), else "unknown". No asset lookup: Tauri's resolver
+/// falls back to index.html, so it would accept any name; the logged name always comes from `CHUNKS`.
+fn frontend_at(at: &str) -> String {
     let mut p = at.rsplitn(3, ':');
     let (col, line, file) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
     let num = |s: &str| (1..=7).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit());
-    let name = file.strip_prefix("assets/").and_then(|f| f.strip_suffix(".js")).unwrap_or("");
-    let file_ok = (1..=80).contains(&name.len()) && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c));
-    if num(line) && num(col) && file_ok && known(file) { format!("{file}:{line}:{col}") } else { "unknown".into() }
+    let hash = |h: &str| (6..=16).contains(&h.len()) && h.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c));
+    let stem = file.strip_prefix("assets/").and_then(|f| f.strip_suffix(".js")).unwrap_or("");
+    let chunk = CHUNKS.into_iter().filter(|c| stem.strip_prefix(c).and_then(|h| h.strip_prefix('-')).is_some_and(hash)).max_by_key(|c| c.len());
+    match chunk {
+        Some(c) if num(line) && num(col) => format!("{c}.js:{line}:{col}"),
+        _ => "unknown".into(),
+    }
 }
 
 #[cfg(test)]
@@ -507,16 +547,49 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// R2-05: a staging copy held open by another process is retried, reported if it stays, and removed once free.
+    #[test]
+    fn staging_removal_retries_and_reports() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = test_dir("staging-left");
+        let stage = d.join("export-staging").join("Toolbelt export x");
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::write(stage.join("toolbelt.db"), "LEGACY-PLAIN").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(stage.join("toolbelt.db")).unwrap();
+        assert!(remove_staging(&stage).is_err(), "still held: reported, not ignored");
+        drop(held);
+        assert!(remove_staging(&d.join("export-staging")).is_ok(), "the leftover goes at the next start");
+        assert!(!d.join("export-staging").exists());
+        assert!(remove_staging(&d.join("export-staging")).is_ok(), "nothing to remove is fine");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn frontend_fields_are_checked() {
         assert_eq!(frontend_kind("TypeError"), "TypeError");
         assert_eq!(frontend_kind("Hunter2"), "Error", "free text, even if it looks like a name");
         assert_eq!(frontend_kind("string"), "Error");
-        let known = |f: &str| f == "assets/index-B1x.js";
-        assert_eq!(frontend_at("assets/index-B1x.js:12:345", known), "assets/index-B1x.js:12:345");
-        for bad in ["assets/Hunter2-abc.js:1:2", "assets/index-B1x.js:12", "assets/index-B1x.js:x:1", "my secret note", "", "?:1:1",
-                    "assets/index-B1x.js:1:12345678", r"C:\Users\x\assets/index-B1x.js:1:2", "assets/../index-B1x.js:1:2"] {
-            assert_eq!(frontend_at(bad, known), "unknown", "{bad}");
+        assert_eq!(frontend_at("assets/index-DfHyxMgq.js:12:345"), "index.js:12:345");
+        assert_eq!(frontend_at("assets/editor-Cy-Z_O1A.js:1:2"), "editor.js:1:2", "hash dropped, even with - or _");
+        assert_eq!(frontend_at("assets/DataSettings-BAx3k9Lm.js:7:8"), "DataSettings.js:7:8");
+        // R2-06: any other name is "unknown", even one the asset resolver would answer (it falls back to index.html).
+        for bad in ["assets/Hunter2-abcdefgh.js:1:2", "assets/index-DfHyxMgq.js:12", "assets/index-DfHyxMgq.js:x:1", "my secret note", "", "?:1:1",
+                    "assets/index-DfHyxMgq.js:1:12345678", r"C:\Users\x\assets/index-DfHyxMgq.js:1:2", "assets/../index-DfHyxMgq.js:1:2",
+                    "assets/index.js:1:2", "assets/index-Hunter2 secret.js:1:2", "assets/indexHunter2-abcdefgh.js:1:2", "assets/editor-x.js:1:2",
+                    "src/modules/scratch/editor.ts:1:2", "assets/index-DfHyxMgq.css:1:2"] {
+            assert_eq!(frontend_at(bad), "unknown", "{bad}");
+        }
+    }
+
+    /// `CHUNKS` covers every script the frontend build emits (checked when `dist/assets` was built).
+    #[test]
+    fn chunks_match_the_build() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/assets");
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.ends_with(".js") {
+                assert_ne!(frontend_at(&format!("assets/{n}:1:1")), "unknown", "{n}: add its chunk name to CHUNKS");
+            }
         }
     }
 }

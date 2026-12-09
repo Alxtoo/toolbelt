@@ -111,7 +111,8 @@ pub fn isolated_dir() -> Option<PathBuf> {
 }
 
 /// ISO-01: the isolated folder must not be, or be inside, the real install's data: `%APPDATA%\Toolbelt` or its WebView2
-/// profile `%LOCALAPPDATA%\dev.toolbelt.app` (from the environment and from the profile folder, in case one was changed).
+/// profile `%LOCALAPPDATA%\dev.toolbelt.app` (from the environment and from the profile folder, in case one was changed),
+/// and must hold no link or junction (R2-08).
 pub fn check_isolated(dir: &Path) -> Result<(), String> {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = env("USERPROFILE");
@@ -127,8 +128,35 @@ fn refuse_inside(dir: &Path, real: &[PathBuf]) -> Result<(), String> {
     let d = resolve(dir).ok_or("TOOLBELT_DATA_DIR can't be resolved")?;
     match real.iter().find(|r| resolve(r).is_some_and(|r| d.starts_with(r))) {
         Some(r) => Err(format!("TOOLBELT_DATA_DIR is (or is inside) the real Toolbelt data folder {}: refused", r.display())),
-        None => Ok(()),
+        None => refuse_links(dir),
     }
+}
+
+/// R2-08: a reused folder must hold no junction, symbolic link or other reparse point anywhere inside (`logs`,
+/// `webview2`, `toolbelt.db`… pointing into the real profile would pass the root check). Links are never followed here.
+fn refuse_links(dir: &Path) -> Result<(), String> {
+    use std::os::windows::fs::MetadataExt;
+    const REPARSE_POINT: u32 = 0x400; // FILE_ATTRIBUTE_REPARSE_POINT
+    let cant = |p: &Path| format!("TOOLBELT_DATA_DIR: can't check {} for links: refused", p.display());
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let entries = match std::fs::read_dir(&d) {
+            Ok(r) => r,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && d == dir => return Ok(()), // a new folder
+            Err(_) => return Err(cant(&d)),
+        };
+        for e in entries {
+            let p = e.map_err(|_| cant(&d))?.path();
+            let m = std::fs::symlink_metadata(&p).map_err(|_| cant(&p))?;
+            if m.file_attributes() & REPARSE_POINT != 0 {
+                return Err(format!("TOOLBELT_DATA_DIR holds a link or junction ({}): refused", p.display()));
+            }
+            if m.is_dir() {
+                stack.push(p);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Absolute and lowercased (Windows paths are case-insensitive), with its longest existing part canonicalized, which
@@ -292,6 +320,18 @@ mod tests {
         assert!(refuse_inside(&link, &reals).is_err(), "junction followed");
         assert!(refuse_inside(&link.join("new"), &reals).is_err(), "inside a junction");
         std::fs::remove_dir(&link).unwrap(); // removes the junction only
+        // R2-08: a reused root whose child (or a deeper entry) is a junction into the real profile.
+        let reused = d.join("reused");
+        std::fs::create_dir_all(reused.join("images")).unwrap();
+        std::fs::write(reused.join("config.toml"), "").unwrap();
+        assert_eq!(refuse_inside(&reused, &reals), Ok(()), "plain files and folders");
+        for child in [reused.join("logs"), reused.join(r"images\sub")] {
+            let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&child).arg(&real).output().is_ok_and(|o| o.status.success());
+            assert!(made, "couldn't create the junction");
+            assert!(refuse_inside(&reused, &reals).is_err(), "{child:?} is a junction");
+            std::fs::remove_dir(&child).unwrap();
+        }
+        assert_eq!(refuse_inside(&reused, &reals), Ok(()));
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(isolated_dir().is_some(), option_env!("TOOLBELT_REQUIRE_ISOLATION").is_some() && std::env::var_os("TOOLBELT_DATA_DIR").is_some_and(|v| !v.is_empty()),
                    "a normal build ignores TOOLBELT_DATA_DIR");

@@ -172,7 +172,8 @@ pub fn at_startup(conn: &Connection, dir: &Path, version: &str, now: u64) -> Out
                 Outcome::Taken(name)
             }
             Err(e) => {
-                logln!("backup FAILED ({}): {e}", if changed { "before migrating" } else { "daily" });
+                // R2-07: the category only: SQLite's VACUUM INTO error quotes the destination path (Settings shows it all).
+                logln!("backup FAILED ({}): {}", if changed { "before migrating" } else { "daily" }, crate::log::category(&e));
                 return Outcome::Failed(e);
             }
         }

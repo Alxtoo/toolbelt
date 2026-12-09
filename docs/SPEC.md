@@ -89,17 +89,21 @@ Don't put icons in layers that are transformed by fractional amounts while at re
   hash. Migration: after this start's backup succeeded (BK-1), every `v = 0` row is sealed in place in one transaction (an
   interruption leaves them all plaintext and readable; retried at the next start); `secure_delete` is on for the live connection
   from before the table rebuild, and once rows were sealed the database is vacuumed (and a WAL truncated), so no plaintext copy
-  stays in the live file; new items are always sealed; without a usable
+  stays in the live file. The seal's transaction also records `meta.clip_compact_pending`; every start that finds it runs VACUUM
+  and `wal_checkpoint(TRUNCATE)` and clears it only when both succeeded (a busy checkpoint counts as a failure), so a failed or
+  interrupted compaction is retried; new items are always sealed; without a usable
   key nothing new is stored (logged). Search runs in memory over the decrypted text (Unicode lowercase on both sides, so `café`
   matches `CAFÉ`); 5,000 items: ~6 ms per search (release build). This protects the database file copied off the machine or read by
   another Windows user; it does **not** protect against malware running as the user, which can call DPAPI too.
 - **CB-6** (v0.6) Paste guard: each flyout opening is a session that records the foreground window, or none when Toolbelt itself
-  had focus (never a stale one); its number reaches the page with `flyout-shown`. Dismissing the flyout (or opening it again) ends
+  had focus (never a stale one); its number reaches the page with `flyout-shown` (a page whose listener registered after that
+  event reads it with `paste_session`, then keeps the larger number). Dismissing the flyout (or opening it again) ends
   the session. `clip_paste` claims the target at entry, once, and only for the session the click came from, so a delayed call
-  can't reuse an older target or take a newer one. Paste then writes the item and takes the clipboard sequence number from that
-  write while the clipboard is still open (no other write, a Toolbelt mail code included, can supply it), hides the flyout,
-  refocuses the target (up to 300 ms), and sends Ctrl+V only if the target is the foreground window and the sequence number is
-  unchanged, checked immediately before sending. Otherwise nothing is sent and a toast says why ("Not pasted… the item is on the
+  can't reuse an older target or take a newer one; a call for a session that is over touches no window. Paste then writes the item
+  and takes the clipboard sequence number from that write while the clipboard is still open (no other write, a Toolbelt mail code
+  included, can supply it), hides the flyout only if the click's session is still open (ending it), refocuses the target (up to
+  300 ms) only while no newer flyout has opened, and sends Ctrl+V only if no newer flyout has opened, the target is the foreground
+  window and the sequence number is unchanged, checked immediately before sending. Otherwise nothing is sent and a toast says why ("Not pasted… the item is on the
   clipboard: press Ctrl+V"). Accepted limit: `SendInput` goes to the global input queue, so a window that takes the foreground
   between that last check and the keystrokes (a few ms) receives the Ctrl+V. Clip ids use `AUTOINCREMENT` (older tables are rebuilt once, ids and collections kept), so a
   stale selection can never act on a newer clip.
@@ -142,7 +146,7 @@ Don't put icons in layers that are transformed by fractional amounts while at re
 - **MD-2** (v0.3) The Media page lists every SMTC session (`GetSessions`), the current one first, each with cover, title, artist, app, progress and its own play/pause/previous/next. Session id = source app id for the first session of that app in the run, then `#2`, `#3`… for later ones; a session keeps
 its id while it lives and an id is never reused in the run (v0.6), so a control from the row of a closed session fails
 ("That player is gone") instead of reaching another player. A session's own event re-reads only that session, and an event
-that changes nothing is not broadcast. Every session has its own event handlers; `SessionsChanged` drops them all and subscribes the new set (covers of gone sessions are forgotten). Events: `media-changed` (current session, flyout and Overview as before) and `media-sessions-changed` (no payload, since every window can listen: main re-reads `media_sessions`). Commands `media_sessions`, `media_control(id, action)`; the current-session commands stay.
+that changes nothing is not broadcast. Every session has its own event handlers; `SessionsChanged` drops them all and subscribes the new set (covers of gone sessions are forgotten). Events: `media-changed` (the current session changed: the flyout and Overview re-read `media_state`) and `media-sessions-changed` (main re-reads `media_sessions`), both without payload since every window can listen and a cached current session can be stale; only a window's latest answer is applied. `media_sessions` serves the snapshot these events maintain (rebuilt only before the first one). Commands `media_sessions`, `media_control(id, action)`; the current-session commands stay.
 - **MD-3** (v0.4) Seek: the progress bar (Media page, Overview, flyout) is a slider when the session's `can_seek` is true: the
   player reports position control enabled (`IsPlaybackPositionEnabled`) and a non-zero duration, and it is **not a browser**.
   Click or drag; the hover/drag time shows above it; `media_seek(id, position_ms)` (`TryChangePlaybackPositionAsync`, re-checking
@@ -208,7 +212,8 @@ that changes nothing is not broadcast. Every session has its own event handlers;
 - **NF-1** Idle CPU ≈ 0%; target RAM < 120 MB total (WebView2 included). Animations (beam, progress) never run in a hidden or minimized window.
   UI timers (relative times, clocks) use `ticker` (timers/types.ts): they stop while the window is hidden and refresh on show.
 - **NF-2** No telemetry. Network only to the configured mail server (M3), to the allowed HTTPS GitHub release hosts for update checks/downloads (UP-1, can be turned off) and to api.github.com for the About page's changelog (AB-1). OCR and the converter run locally.
-- **NF-3** (v0.6, test-only) Isolated test instance: with `TOOLBELT_DATA_DIR` set (non-empty), that folder replaces `%APPDATA%\Toolbelt` (config, database, scratchpad images) and holds the WebView2 profile (`webview2\`). The instance leaves the real install alone: no single-instance hand-off (it runs beside a running Toolbelt), no global hotkeys (registration reports success), autostart neither read nor written, no update checks and no changelog fetch (no network), no clipboard capture, Windows media sessions never read, and the mail module forced off with Credential Manager never opened (account save/forget refused). Media shows the sessions listed in `<TOOLBELT_DATA_DIR>\fake-media.json` (a JSON array of now-playing objects, current first), only in this mode. `pnpm e2e` builds with `TOOLBELT_REQUIRE_ISOLATION=1`, which makes that exe refuse to start without `TOOLBELT_DATA_DIR`, or when it resolves (canonicalized, junctions and links followed, case-insensitive) to or inside the real `%APPDATA%\Toolbelt` or `%LOCALAPPDATA%\dev.toolbelt.app` (taken from the environment and from the profile folder). (ISO-01) Only such a build honours `TOOLBELT_DATA_DIR`; a normal (release) build ignores it completely. Not a user feature.
+- **NF-3** (v0.6, test-only) Isolated test instance: with `TOOLBELT_DATA_DIR` set (non-empty), that folder replaces `%APPDATA%\Toolbelt` (config, database, scratchpad images) and holds the WebView2 profile (`webview2\`). The instance leaves the real install alone: no single-instance hand-off (it runs beside a running Toolbelt), no global hotkeys (registration reports success), autostart neither read nor written, no update checks and no changelog fetch (no network), no clipboard capture, Windows media sessions never read, and the mail module forced off with Credential Manager never opened (account save/forget refused). Media shows the sessions listed in `<TOOLBELT_DATA_DIR>\fake-media.json` (a JSON array of now-playing objects, current first), only in this mode. `pnpm e2e` builds with `TOOLBELT_REQUIRE_ISOLATION=1`, which makes that exe refuse to start without `TOOLBELT_DATA_DIR`, or when it resolves (canonicalized, junctions and links followed, case-insensitive) to or inside the real `%APPDATA%\Toolbelt` or `%LOCALAPPDATA%\dev.toolbelt.app` (taken from the environment and from the profile folder), or when anything inside it (a reused
+folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symbolic link or other reparse point. (ISO-01) Only such a build honours `TOOLBELT_DATA_DIR`; a normal (release) build ignores it completely. Not a user feature.
 
 ### Updates & utilities (v0.2, 2026-12-06)
 - **UP-1** Auto-update via tauri-plugin-updater from the GitHub release's `latest.json` (installer minisign-signed, manifest unsigned; public key in `tauri.conf.json`, private key never in the repo). `check_updates` (default on): check 15 s after start, then every 24 h; a newer version gives one toast per version per run ("Toolbelt <v> is available"). Settings → Updates: current version, Check now, "Install <v> and restart" (download progress, passive NSIS install, relaunch), readable errors (offline, no release manifest yet, bad signature). Never installs without a Settings click and native confirmation of the displayed version.
@@ -296,7 +301,7 @@ that changes nothing is not broadcast. Every session has its own event handlers;
   registering a handler is insufficient. New main-only data export/log commands and the other convert commands must not
   gain flyout access; test-only helpers must not enter production capabilities.
 - Flyout commands: `get_settings`, `open_main`, `hide_flyout`; `clip_list`, `clip_delete`, `clip_pin`,
-  `clip_paste`; `timer_list`, `timer_add`, `timer_create`, `timer_cancel`, `timer_dismiss`; `mail_status`,
+  `clip_paste`, `paste_session` (the open flyout session, for a page that missed `flyout-shown`); `timer_list`, `timer_add`, `timer_create`, `timer_cancel`, `timer_dismiss`; `mail_status`,
   `mail_copy`; `media_state`, `media_play_pause`, `media_next`, `media_prev`, `media_seek`; `awake_get`,
   `awake_set`, `ocr_start`, `color_start`, `convert_history`, `convert_record`, `log_frontend_error`. Clipboard delete/pin,
   live code read/copy and converter history (not sensitive: the search box's conversions) remain because they are existing flyout actions; notes, credentials, settings writes and updates are denied.
@@ -311,7 +316,7 @@ that changes nothing is not broadcast. Every session has its own event handlers;
   `scratch_export_html`, `scratch_copy_rich`; `ocr_start`, `color_start`, `color_list`, `color_copy`,
   `color_clear`, `color_saved_list`, `color_save`, `color_saved_delete`; `update_status`, `update_check`,
   `update_install`; `convert_history`, `convert_record`, `convert_delete`, `convert_clear`, `changelog`,
-  `open_url`; `data_info`, `data_export`, `data_open`, `log_frontend_error`. Main cannot invoke flyout-only hide/paste commands.
+  `open_url`; `data_info`, `data_export`, `data_open`, `log_frontend_error`. Main cannot invoke flyout-only hide/paste commands (`hide_flyout`, `paste_session`, `clip_paste`).
 - **UP-1 hardening:** Settings sends the displayed version with its install request. One operation
   gate covers automatic/manual checks, confirmation, download, verification and installer handoff;
   overlapping checks return current status and overlapping installs fail without queuing a later
@@ -357,7 +362,8 @@ that changes nothing is not broadcast. Every session has its own event handlers;
   `convert-history.json`, a `README.txt` with restore steps, and only when "Include clipboard history" is ticked (default off)
   `clipboard.json` decrypted plus `clipboard-images\`. Ticking it makes Rust ask first, in a native warning dialog that says the
   export will contain the clipboard history decrypted as plain text; Cancel aborts before anything is written. The snapshot is
-  made and filtered in a private staging folder (`%APPDATA%\Toolbelt\export-staging\`, removed on success and failure), checked,
+  made and filtered in a private staging folder (`%APPDATA%\Toolbelt\export-staging\`, removed on success and failure, retried briefly while a file in it is held; if it
+  still can't be removed the export result and the log say so, and every start removes a leftover `export-staging`), checked,
   and only then copied (VACUUM INTO) to the destination: unticked, it has no clipboard rows at all; ticked, its rows stay
   encrypted, pre-0.6 plaintext rows whose migration is still pending are sealed in the copy (left out if there's no key), and the
   copy is refused if any plaintext row remains. No secret is read or written: the Gmail app password stays in Credential
@@ -366,11 +372,15 @@ that changes nothing is not broadcast. Every session has its own event handlers;
 - **LG-1** Log: `%APPDATA%\Toolbelt\logs\toolbelt.log`, rotated at 1 MB to `toolbelt.1.log` … `toolbelt.4.log` (≤ 5 MB in all).
   Every former `eprintln!` goes through `logln!`; a panic hook logs the location (the message only when it's a literal);
   the frontend's uncaught errors and unhandled rejections are logged as a fixed category and a known script location only
-  (`log_frontend_error` maps the type to JavaScript's own error constructor names, else `Error`, and keeps the location only as
-  `assets/<name>.js:<line>:<col>` for a script the app ships, else `unknown`). Entries name error kinds and context, never user
+  (`log_frontend_error` maps the type to JavaScript's own error constructor names, else `Error`, and reduces the location to
+  `<chunk>.js:<line>:<col>` for one of the app's own Vite chunks (`index`, `editor`, `markdown`, `export`, `DataSettings`; hash
+  dropped), else `unknown`; no asset lookup, since Tauri's resolver falls back to `index.html`). Backup and export failures are
+  logged as the operation and the error's kind only (the text before the first `:` or path separator: SQLite's `VACUUM INTO`
+  error quotes the destination); Settings still shows the full error. Entries name error kinds and context, never user
   content or secrets (clipboard text, codes, e-mail addresses, passwords, note text, URLs), raw config values (hotkey strings:
   only the field that failed) or paths; `scrub` is the last line of defence: one line, ≤ 500 chars, quoted strings, e-mail
-  addresses, URLs and the Windows user name in paths replaced (the account's profile folder / user name whole, spaces included).
+  addresses, URLs and the Windows user name in paths replaced (the account's profile folder / user name whole, spaces included,
+  matched case-insensitively char by char in the message itself).
   A malformed `config.toml` is logged by line number only. Tested by pushing a known secret through these paths.
 
 ## Out of scope (v1)

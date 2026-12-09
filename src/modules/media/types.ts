@@ -59,14 +59,13 @@ export const trackAll = (cb: (all: NowPlaying[]) => void) => follow('media_sessi
 function follow<T>(cmd: string, event: string, cb: (v: T) => void): () => void {
   // Only the latest answer may land: an older, slower snapshot never overwrites a newer one.
   let seq = 0;
-  const set = (v: T) => (seq++, cb(v));
   const load = async () => {
     const n = ++seq;
     const r = await invoke<T>(cmd);
     if (n === seq) cb(r);
   };
-  // A payload-less event (media-sessions-changed: every window can listen) means "changed, fetch it".
-  const uns = [listen<T>(event, (e) => (e.payload == null ? load() : set(e.payload))), listen('flyout-shown', load)];
+  // Both events are payload-less (every window can listen): "changed, fetch what this window may read".
+  const uns = [listen(event, load), listen('flyout-shown', load)];
   // Snapshot only once the listeners are in place, so no change can fall in between.
   Promise.allSettled(uns).then(load);
   return () => uns.forEach((u) => u.then((f) => f()));

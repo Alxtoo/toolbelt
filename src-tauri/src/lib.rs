@@ -38,28 +38,55 @@ pub struct AppState {
 struct AutostartItem(CheckMenuItem<Wry>);
 
 /// H2: the paste target belongs to one flyout session. Opening starts a session (its number goes to the page with
-/// `flyout-shown`), dismissing ends it; clip_paste claims the target once, only for the session it was clicked in.
+/// `flyout-shown`), dismissing ends it; clip_paste claims the target once, only for the session it was clicked in,
+/// and carries that session to the end (R2-01): it hides the flyout only while the session is still open, and refocuses
+/// or pastes only while no newer flyout has opened since.
 #[derive(Default)]
 pub struct PasteTarget {
     session: u64,
     hwnd: isize,
+    open: bool,
 }
 
 impl PasteTarget {
     fn open(&mut self, hwnd: isize) -> u64 {
         self.session += 1;
         self.hwnd = hwnd;
+        self.open = true;
         self.session
     }
 
+    /// Ends the open session; a no-op when none is open (so the blur after a paste's own hide isn't a new event).
     fn end(&mut self) {
-        self.session += 1;
-        self.hwnd = 0;
+        if self.open {
+            self.session += 1;
+            self.hwnd = 0;
+            self.open = false;
+        }
     }
 
-    /// The target if `session` is the open one (0 otherwise); a second claim gets 0.
-    pub fn claim(&mut self, session: u64) -> isize {
-        if session == self.session { std::mem::take(&mut self.hwnd) } else { 0 }
+    /// The open session for the page (R2-04: a page that missed `flyout-shown`), 0 when none is open.
+    pub fn current(&self) -> u64 {
+        if self.open { self.session } else { 0 }
+    }
+
+    /// The target if `session` is the open one (0 when Toolbelt itself had focus, or already claimed); None when that
+    /// session is over or was replaced.
+    pub fn claim(&mut self, session: u64) -> Option<isize> {
+        (self.open && session == self.session).then(|| std::mem::take(&mut self.hwnd))
+    }
+
+    /// Ends `session` if it is still the open one and returns the marker `unchanged` compares against; None otherwise.
+    pub fn finish(&mut self, session: u64) -> Option<u64> {
+        (self.open && session == self.session).then(|| {
+            self.end();
+            self.session
+        })
+    }
+
+    /// No flyout opened since `finish` returned `marker`.
+    pub fn unchanged(&self, marker: u64) -> bool {
+        self.session == marker
     }
 }
 
@@ -139,6 +166,26 @@ pub(crate) fn hide_flyout_now(app: &AppHandle) {
         let _ = w.hide();
         shown(app, "flyout", false);
     }
+}
+
+/// R2-01: hides the flyout only if paste `session` is still the open one; returns the `PasteTarget::unchanged` marker.
+/// The lock is held until the hide is queued, so a flyout opening meanwhile is shown after it, never hidden by it.
+/// Off the main thread only (an async command): there `hide` just queues, so the blur handler can't wait on this lock.
+pub(crate) fn hide_flyout_for(app: &AppHandle, session: u64) -> Option<u64> {
+    let st = app.state::<AppState>();
+    let mut p = st.paste.lock().unwrap();
+    let marker = p.finish(session)?;
+    if let Some(w) = app.get_webview_window("flyout") {
+        let _ = w.hide();
+        shown(app, "flyout", false);
+    }
+    Some(marker)
+}
+
+/// R2-04: the open flyout session (0 if none), for a page whose `flyout-shown` listener registered after the event.
+#[tauri::command]
+fn paste_session(state: State<AppState>) -> u64 {
+    state.paste.lock().unwrap().current()
 }
 
 pub fn open_main_view(app: &AppHandle, view: Option<&str>) {
@@ -596,6 +643,10 @@ pub fn run() {
         }
     }
     log::init(config::data_dir().join("logs"));
+    // R2-05: an export's staging copy left by a crash or a failed cleanup.
+    if data::remove_staging(&data::staging_dir()).is_err() {
+        crate::logln!("export: a leftover staging copy couldn't be removed");
+    }
     let mut cfg = config::load();
     let mut builder = tauri::Builder::default();
     let mut context = tauri::generate_context!();
@@ -643,6 +694,7 @@ pub fn run() {
             save_settings,
             open_main,
             hide_flyout,
+            paste_session,
             // modules: clipboard
             modules::clipboard::clip_list,
             modules::clipboard::clip_detail,
@@ -818,17 +870,47 @@ mod tests {
     #[test]
     fn paste_target_is_per_session() {
         let mut p = PasteTarget::default();
+        assert_eq!(p.current(), 0, "nothing open yet");
         let s1 = p.open(42);
-        assert_eq!(p.claim(s1 + 1), 0, "unknown session");
-        assert_eq!(p.claim(s1), 42);
-        assert_eq!(p.claim(s1), 0, "claimed once");
+        assert_eq!(p.current(), s1, "R2-04: a late page reads the open session");
+        assert_eq!(p.claim(s1 + 1), None, "unknown session");
+        assert_eq!(p.claim(s1), Some(42));
+        assert_eq!(p.claim(s1), Some(0), "claimed once");
         let s2 = p.open(43);
-        assert_eq!(p.claim(s1), 0, "a delayed call from the previous session doesn't get the new target");
+        assert_eq!(p.claim(s1), None, "a delayed call from the previous session doesn't get the new target");
         p.end();
-        assert_eq!(p.claim(s2), 0, "dismissed");
+        assert_eq!(p.current(), 0);
+        assert_eq!(p.claim(s2), None, "dismissed");
         let s3 = p.open(0);
-        assert_eq!(p.claim(s3), 0, "opened over Toolbelt itself");
-        assert_eq!(p.claim(0), 0, "a page that never saw a session");
+        assert_eq!(p.claim(s3), Some(0), "opened over Toolbelt itself");
+        assert_eq!(p.claim(0), None, "a page that never saw a session");
+    }
+
+    /// R2-01: a paste carries its session to the end. It hides only its own open session, and refocuses/pastes only
+    /// while no newer flyout opened; the blur after its own hide doesn't void it.
+    #[test]
+    fn paste_carries_its_session() {
+        let mut p = PasteTarget::default();
+        let s1 = p.open(42);
+        assert_eq!(p.claim(s1), Some(42));
+        let m = p.finish(s1).expect("still open: hide it");
+        p.end(); // the flyout's blur after that hide
+        assert!(p.unchanged(m), "own hide doesn't count as a change");
+        assert_eq!(p.finish(s1), None, "finished once");
+        let s2 = p.open(7);
+        assert!(!p.unchanged(m), "a newer flyout opened: no refocus, no Ctrl+V");
+        assert_eq!(p.current(), s2, "and it stays open");
+
+        // Stalled paste: the user dismissed and reopened before it got to hide.
+        let mut p = PasteTarget::default();
+        let s1 = p.open(42);
+        assert_eq!(p.claim(s1), Some(42));
+        p.end();
+        assert_eq!(p.finish(s1), None, "dismissed: no hide");
+        let s2 = p.open(43);
+        assert_eq!(p.finish(s1), None, "the newer flyout isn't hidden");
+        assert_eq!(p.claim(s1), None, "a stale claim is rejected");
+        assert_eq!(p.current(), s2);
     }
 
     #[test]

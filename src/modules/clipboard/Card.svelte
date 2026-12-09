@@ -40,6 +40,12 @@
         load();
       }),
     ];
+    // R2-04: the flyout may have opened before the listener above was registered. Sessions only grow, so the larger of
+    // the answer and any event since is the current one (0: none open).
+    Promise.all(uns)
+      .then(() => invoke<number>('paste_session'))
+      .then((s) => (session = Math.max(session, s)))
+      .catch(() => {});
     return () => uns.forEach((u) => u.then((f) => f()));
   });
 
