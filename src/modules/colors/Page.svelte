@@ -143,7 +143,7 @@
         <span class="name ellipsis" title={s.name}>{s.name || s.hex}</span>
         <div class="meta">
           {@render copyButtons(s.hex)}
-          <button class="small del" title="Delete" aria-label="Delete {s.name || s.hex}" onclick={() => del(s)}><Icon name="x" size={11} /></button>
+          <button class="small del" title="Delete" aria-label="Delete {s.name || s.hex}" onclick={() => del(s)}><Icon name="x" size={12} /></button>
         </div>
       </div>
     {:else}

@@ -152,6 +152,8 @@
     padding: 8px 8px 6px 12px;
     color: var(--muted);
   }
+  /* Icon buttons: square, the 16 px icon centred, as tall as the island (26 px). */
+  header > :global(button) { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; }
   .logo { color: var(--text); display: flex; }
   .title { font-weight: 700; letter-spacing: 0.14em; font-size: 11px; color: var(--text); white-space: nowrap; overflow: hidden; max-width: 80px; transition: max-width 300ms ease, opacity 200ms; }
   .title.away { max-width: 0; opacity: 0; } /* room for the open island */

@@ -34,7 +34,7 @@
 
 {#snippet item(id: string, icon: ComponentProps<typeof Icon>['name'], name: string)}
   <button class:active={view === id} onclick={() => (view = id)} title={collapsed ? name : undefined} aria-label={collapsed ? name : undefined}
-    aria-current={view === id ? 'page' : undefined}><Icon name={icon} /><span class="label">{name}</span></button>
+    aria-current={view === id ? 'page' : undefined}><Icon name={icon} size={20} /><span class="label">{name}</span></button>
 {/snippet}
 
 <div class="window">
@@ -50,7 +50,7 @@
     {@render item('settings', 'gear', 'Settings')}
     <button class="toggle" onclick={() => (collapsed = !collapsed)} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
       aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed}>
-      <Icon name={collapsed ? 'nav-open' : 'nav-close'} /><span class="label">Collapse</span>
+      <Icon name={collapsed ? 'nav-open' : 'nav-close'} size={20} /><span class="label">Collapse</span>
     </button>
   </nav>
   <main>
@@ -72,12 +72,12 @@
 <style>
   .window { height: 100%; display: flex; flex-direction: column; background: var(--tint), var(--bg); }
   .shell { flex: 1; min-height: 0; display: grid; grid-template-columns: 150px minmax(0, 1fr); border-top: 1px solid var(--border); }
-  .shell.collapsed { grid-template-columns: 48px minmax(0, 1fr); }
+  .shell.collapsed { grid-template-columns: calc(36px + 2 * 8px + 1px) minmax(0, 1fr); } /* square 36 px rows, padding, border */
   nav { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; background: var(--rail); border-right: 1px solid var(--border); }
-  nav button { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 7px; color: var(--muted); text-align: left; white-space: nowrap; }
-  .collapsed nav { padding: 10px 6px; }
+  nav button { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px; border-radius: 7px; color: var(--muted); text-align: left; white-space: nowrap; }
+  .collapsed nav { padding: 10px 8px; }
   .collapsed .label { display: none; }
-  .collapsed nav button { justify-content: center; padding: 7px 0; }
+  .collapsed nav button { justify-content: center; padding: 0; }
   .toggle { margin-top: 4px; }
   nav button:hover { color: var(--text); }
   nav button.active { background: var(--card-sel); color: var(--text); }

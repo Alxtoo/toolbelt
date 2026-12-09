@@ -111,7 +111,7 @@
     {:else}
       <div class="foot">
         {#if shown.length > 1}<span>+{shown.length - 1} more ·</span>{/if}
-        <button class="add" onclick={() => (adding = true)}><Icon name="plus" size={11} /> add…</button>
+        <button class="add" onclick={() => (adding = true)}><Icon name="plus" size={12} /> add…</button>
       </div>
     {/if}
   {/if}

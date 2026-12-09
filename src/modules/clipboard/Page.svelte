@@ -168,7 +168,7 @@
       {#each sorted as c (c.id)}
         <div class="row" class:sel={c.id === selId} role="option" aria-selected={c.id === selId} tabindex="-1"
           onclick={() => (selId = c.id)} ondblclick={() => copy(c)} onkeydown={() => {}}>
-          <span class="c-title"><Icon name={c.kind} /> <span class="ellipsis">{title(c) || '(empty)'}</span>{#if c.pinned}<span class="pin"><Icon name="pin" size={11} /></span>{/if}</span>
+          <span class="c-title"><Icon name={c.kind} /> <span class="ellipsis">{title(c) || '(empty)'}</span>{#if c.pinned}<span class="pin"><Icon name="pin" size={12} /></span>{/if}</span>
           <span class="c-type muted">{kindLabel[c.kind]}</span>
           <span class="c-date muted" title={new Date(c.created_at).toLocaleString()}>{relTime(c.created_at, now)}</span>
         </div>
