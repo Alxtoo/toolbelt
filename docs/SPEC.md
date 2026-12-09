@@ -26,7 +26,7 @@ translucent cards) and **Bold** (a CSS mesh gradient, darker cards with a hairli
 cover). Windows 11 gives the flyout Acrylic (with rounded window corners) and the main window Mica, both tinted for the color mode; the page is then
 translucent (`data-glass`). On Windows 10 or with "Transparency effects" off it stays opaque. Body text keeps WCAG AA contrast.
 No accent bars or dots, anywhere (v0.4): state reads from the key value's text color (timer digits amber, an error red, a
-conversion's green glyph), small Fluent icons and the beam. Color semantics: green = OK/new, amber = running/pending,
+conversion's green glyph), small Lucide icons and the beam. Color semantics: green = OK/new, amber = running/pending,
 red = alert/error, grey/muted = idle. Selection is a plain background (`--card-sel`).
 **Border beam** (`.beam` in `app.css`): a soft white light (in light mode a soft dark one; colors only from `--beam*` tokens) running around an item's border, only for time-related state: a
 verification code while it is valid (flyout tile, Overview "Latest code", Codes page), a timer in its last 60 s, a fired timer or
@@ -45,14 +45,13 @@ other animations ≤ 120 ms.
 - **Shimmer** (`.shimmer`): a soft light sweeping across loading text (Gmail "Connecting…", "Checking…" for updates, the
   download line, "Testing the login…"); it runs only while the class is on (~30 fps steps).
 - **Island** (`lib/Island.svelte`, priority in `lib/island.ts`): see FL-1.
-**Icons** render crisp at any scaling: `lib/Icon.svelte` draws Fluent UI System Icons (regular), which Microsoft
-draws by hand for several pixel grids, and never scales them. Only the grids every icon has are used (16, 20, 24, plus 48
-for big placeholders), so a row of icons never mixes grids. For a requested size (CSS px) the box is size × devicePixelRatio
-rounded to whole device pixels; the grid nearest to it is drawn 1 SVG unit = 1 device pixel, centred in the box by whole
-device pixels and allowed to spill over a little (12 at 100 % → the 16 grid, 2 px past each side; 20 at 150 % → the 24 grid
-in a 30 px box). Labels next to icons therefore always line up. Replaces 0.6's Lucide icons hinted onto the
-device grid (`lib/hint.ts`), which still looked soft or distorted. Only the icons named in `lib/icons.ts` are bundled (raw
-SVG via `import.meta.glob`); `scripts/icons-fluent.test.mjs` checks the names and the size rule. Default size 16 (sidebar 20).
+**Icons** are drawn smooth, as plain vectors (the way a PDF viewer draws them): `lib/Icon.svelte` renders Lucide's own
+drawing with its normal 2-unit stroke (1.33 px at 16 px, 1.67 px at 20 px), in a box rounded to whole device pixels. Sizes:
+default 16, sidebar, flyout header, flyout media buttons and clip-type glyphs 20. History: 0.5 drew them at 14 px with the
+stroke forced to whole device pixels (thin); 0.6 also hinted them onto the pixel grid (`lib/hint.ts`, removed: sharper but
+distorted); a trial of pixel-snapped Fluent UI System Icons was sharp but looked thin and stair-stepped, so the user chose
+smooth Lucide at the bigger sizes. Only the icons named in `lib/icons.ts` are bundled (`__iconData` of each Lucide icon
+module via `import.meta.glob`); `scripts/icons.test.mjs` checks the glob and the names agree.
 The beam costs ~5-10 % of one core per window while shown,
 almost all per-frame compositing (GPU process); no cheaper look-alike was found (v0.6 measurement: ≤ 36 % less), so it stays.
 Don't put icons in layers that are transformed by fractional amounts while at rest.
@@ -65,7 +64,7 @@ Don't put icons in layers that are transformed by fractional amounts while at re
 - **Tray variants:** white glyph for a dark taskbar, black glyph for a light one. Switch when the Windows theme changes.
 - **Tray status dot** (bottom-right, outlined in the taskbar color): none = idle, green = new verification code, amber = timer running, red = alarm fired / alert. Highest severity wins.
 - **Sources:** `design/mark.svg` (master) and `scripts/icons.mjs` (per-size pixel grids); `pnpm icons` regenerates the app icons, `src-tauri/icons/tray/*` and `design/contact-sheet.png`.
-- **In-app glyphs: Fluent UI System Icons** (MIT licence, Microsoft; regular style) only, single color (`currentColor`). Color comes only from the state semantics (Look). No third-party brand logos.
+- **In-app glyphs: Lucide** (ISC licence) only, single color (`currentColor`). Color comes only from the state semantics (Look). No third-party brand logos.
 
 ## Requirements
 
