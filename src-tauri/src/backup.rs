@@ -86,6 +86,20 @@ fn secs(stamp: &str) -> Option<u64> {
     Some(days * 86400 + n(9..11)? * 3600 + n(11..13)? * 60 + n(13..15)?)
 }
 
+/// CB5-01: the database still has clipboard items from before 0.6 that aren't encrypted (a 0.5 `clips` table has no
+/// `v` column at all). Such a backup is named `…-plaintext-…` so it's recognisable (Settings → Data says so).
+fn holds_plaintext_clips(conn: &Connection) -> bool {
+    let q = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, bool>(0)).unwrap_or(true); // unknown: assume it does
+    if !q("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'clips')") {
+        return false;
+    }
+    if q("SELECT EXISTS(SELECT 1 FROM pragma_table_info('clips') WHERE name = 'v')") {
+        q("SELECT EXISTS(SELECT 1 FROM clips WHERE v = 0)")
+    } else {
+        q("SELECT EXISTS(SELECT 1 FROM clips)")
+    }
+}
+
 /// A backup taken less than a day ago (one "in the future", after a clock change, doesn't count).
 fn recent(dir: &Path, now: u64) -> bool {
     list(dir).last().and_then(|n| secs(parse(n)?.1)).is_some_and(|t| t <= now && now - t < DAY)
@@ -148,6 +162,7 @@ pub fn at_startup(conn: &Connection, dir: &Path, version: &str, now: u64) -> Out
     } else {
         // Named after the version whose data it holds ("old": from before 0.6, which didn't record it).
         let label = last.clone().filter(|v| parse(&format!("toolbelt-{v}-00000000-000000.db")).is_some()).unwrap_or_else(|| "old".into());
+        let label = if holds_plaintext_clips(conn) { format!("{label}-plaintext") } else { label };
         let name = format!("toolbelt-{label}-{}.db", crate::log::stamp(now));
         let r = std::fs::create_dir_all(dir).map_err(|e| format!("can't create the backups folder: {e}")).and_then(|_| snapshot(conn, &dir.join(&name)));
         match r {
@@ -220,6 +235,24 @@ mod tests {
         assert_eq!(last_version(&f).unwrap().as_deref(), Some("0.6.0"));
         assert!(!d.join("bk2").exists());
         drop((c, copy, f));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// CB5-01: a backup holding unencrypted clipboard items from before 0.6 says so in its name.
+    #[test]
+    fn plaintext_backups_are_labelled() {
+        let d = test_dir("bk-plain");
+        let bk = dir(&d);
+        let c = db(&d.join("toolbelt.db"));
+        c.execute_batch("CREATE TABLE clips(id INTEGER PRIMARY KEY, text TEXT); INSERT INTO clips(text) VALUES ('old');").unwrap();
+        assert_eq!(at_startup(&c, &bk, "0.6.0", T0), Outcome::Taken("toolbelt-old-plaintext-20261207-153045.db".into()));
+        assert_eq!(list(&bk).len(), 1, "still one of ours (rotated like the others)");
+        // Migrated (v column) but one row still plaintext: still labelled; once sealed, not.
+        c.execute_batch("ALTER TABLE clips ADD COLUMN v INTEGER NOT NULL DEFAULT 0").unwrap();
+        assert_eq!(at_startup(&c, &bk, "0.6.0", T0 + DAY), Outcome::Taken("toolbelt-0.6.0-plaintext-20261208-153045.db".into()));
+        c.execute_batch("UPDATE clips SET v = 1").unwrap();
+        assert_eq!(at_startup(&c, &bk, "0.6.0", T0 + 2 * DAY), Outcome::Taken("toolbelt-0.6.0-20261209-153045.db".into()));
+        drop(c);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

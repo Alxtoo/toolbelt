@@ -81,7 +81,9 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   deleted or pruned like any item). A key that doesn't unwrap is kept (moving the database back makes its rows readable) and a new
   one is added. Duplicates are found by a keyed hash (`mac`, HMAC-SHA256 under a key derived from the same secret), never a plain
   hash. Migration: after this start's backup succeeded (BK-1), every `v = 0` row is sealed in place in one transaction (an
-  interruption leaves them all plaintext and readable; retried at the next start); new items are always sealed; without a usable
+  interruption leaves them all plaintext and readable; retried at the next start); `secure_delete` is on for the live connection
+  from before the table rebuild, and once rows were sealed the database is vacuumed (and a WAL truncated), so no plaintext copy
+  stays in the live file; new items are always sealed; without a usable
   key nothing new is stored (logged). Search runs in memory over the decrypted text (Unicode lowercase on both sides, so `café`
   matches `CAFÉ`); 5,000 items: ~6 ms per search (release build). This protects the database file copied off the machine or read by
   another Windows user; it does **not** protect against malware running as the user, which can call DPAPI too.
@@ -324,7 +326,8 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
 
 ### Data, backups & logs (v0.6)
 - **BK-1** Automatic backups in `%APPDATA%\Toolbelt\backups\toolbelt-<version>-<yyyymmdd-hhmmss>.db` (UTC; `<version>` is the
-  version whose data it holds, `old` before 0.6). At startup, before any module migrates its tables: when the app version differs
+  version whose data it holds, `old` before 0.6, followed by `-plaintext` while the database still holds clipboard items from
+  before 0.6 that aren't encrypted yet: that backup has them as plain text, and Settings → Data says so). At startup, before any module migrates its tables: when the app version differs
   from `meta.app_version` (the version that last opened the database), otherwise at most once a day (newest backup older than
   24 h, or dated in the future). `VACUUM INTO` a `.partial` file, `PRAGMA quick_check`, then rename. The 7 newest backups matching
   that name pattern are kept; nothing else in the folder is ever deleted (our own `.partial` leftovers excepted). A failure is
