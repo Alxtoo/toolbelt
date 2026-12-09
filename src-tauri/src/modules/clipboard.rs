@@ -672,7 +672,7 @@ mod tests {
         assert_eq!(win::clear_if_ours(&first), Ok(false), "an older code's expiry leaves a newer write alone");
         assert_eq!(win::read_text().as_deref(), Some("TB-TEST-222222"));
         let seq = win::write(&Captured::Text { text: "TB-TEST user copy".into(), html: None }).unwrap();
-        assert_eq!(seq, win::sequence(), "H2: the sequence sampled inside write is the one seen after closing");
+        assert_eq!(seq, win::sequence(), "H2: write returns the sequence seen after closing (close bumps it)");
         assert_eq!(win::clear_if_ours(&second), Ok(false), "a later copy is never wiped");
         assert_eq!(win::read_text().as_deref(), Some("TB-TEST user copy"));
         assert!(win::write_private("TB-TEST-999999", &|| false).is_err(), "a forgotten session writes nothing");

@@ -329,25 +329,38 @@ pub(super) fn prepare(cap: &Captured) -> Result<Vec<(u32, Vec<u8>, bool)>, Strin
     })
 }
 
-/// Returns the clipboard sequence number of this write, sampled while the clipboard is still open (H2): no other
-/// write, Toolbelt's own included (a mail code), can land between our data and that number.
+/// Tags each `write` so its sequence number can be read back after close (see `write`).
+const WRITE_TAG: PCWSTR = w!("ToolbeltWriteTag");
+static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Returns the clipboard sequence number of this write, or 0 if another write (Toolbelt's own included, a mail code)
+/// landed first (H2). CloseClipboard itself bumps the number (Windows adds the synthesized formats then), so it is read
+/// after close, in a read-only reopen that also checks this write's tag is still there; a read-only open/close leaves
+/// the number unchanged.
 pub fn write(cap: &Captured) -> Result<u32, String> {
     let data = prepare(cap)?;
+    let tag = WRITES.fetch_add(1, Ordering::SeqCst).to_le_bytes();
     let hwnd = HWND(HWND_SELF.load(Ordering::SeqCst) as *mut _);
-    if !open((!hwnd.is_invalid()).then_some(hwnd)) {
+    let owner = (!hwnd.is_invalid()).then_some(hwnd);
+    if !open(owner) {
         return Err("clipboard is busy".into());
     }
     let r = unsafe {
         let _ = EmptyClipboard();
-        data.iter()
-            .try_for_each(|(f, b, required)| match set(*f, b) {
-                Err(e) if *required => Err(e),
-                _ => Ok(()),
-            })
-            .map(|_| GetClipboardSequenceNumber())
+        data.iter().try_for_each(|(f, b, required)| match set(*f, b) {
+            Err(e) if *required => Err(e),
+            _ => Ok(()),
+        })
     };
+    let _ = unsafe { set(fmt(WRITE_TAG), &tag) };
     let _ = unsafe { CloseClipboard() };
-    r
+    r?;
+    if !open(owner) {
+        return Ok(0);
+    }
+    let seq = unsafe { (get(fmt(WRITE_TAG)).as_deref() == Some(&tag[..])).then(|| GetClipboardSequenceNumber()).unwrap_or(0) };
+    let _ = unsafe { CloseClipboard() };
+    Ok(seq)
 }
 
 pub fn sequence() -> u32 {
@@ -492,13 +505,20 @@ pub fn write_private(text: &str, live: &dyn Fn() -> bool) -> Result<PrivateWrite
             .and_then(|_| set(fmt(MARKER), &nonce))
             .and_then(|_| set(CF_UNICODETEXT.0 as u32, &utf16z(text)))
     };
-    // Sample while exclusively open; a later writer cannot be mistaken for this write.
-    let write = PrivateWrite { nonce, sequence: unsafe { GetClipboardSequenceNumber() } };
-    if r.is_ok() {
-        state.latest = Some(write);
-    }
     let closed = unsafe { CloseClipboard() }.map_err(|e| e.to_string());
-    r.and(closed).map(|_| write)
+    r.and(closed)?;
+    // CloseClipboard bumps the sequence (Windows adds the synthesized formats then), so it's read in a read-only reopen
+    // that also checks our nonce is still there: a later writer cannot be mistaken for this write.
+    let sequence = if open(Some(hwnd)) {
+        let s = unsafe { is_ours(get(fmt(MARKER)).as_deref(), &nonce).then(|| GetClipboardSequenceNumber()).unwrap_or(0) };
+        let _ = unsafe { CloseClipboard() };
+        s
+    } else {
+        0
+    };
+    let write = PrivateWrite { nonce, sequence };
+    state.latest = Some(write);
+    Ok(write)
 }
 
 /// MC-5 expiry: empties the clipboard only if it still holds our write (same nonce and sequence), so a

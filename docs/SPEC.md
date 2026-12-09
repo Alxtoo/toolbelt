@@ -100,8 +100,8 @@ Don't put icons in layers that are transformed by fractional amounts while at re
   event reads it with `paste_session`, then keeps the larger number). Dismissing the flyout (or opening it again) ends
   the session. `clip_paste` claims the target at entry, once, and only for the session the click came from, so a delayed call
   can't reuse an older target or take a newer one; a call for a session that is over touches no window. Paste then writes the item
-  and takes the clipboard sequence number from that write while the clipboard is still open (no other write, a Toolbelt mail code
-  included, can supply it), hides the flyout only if the click's session is still open (ending it) and refocuses the target only while no newer
+  and takes the clipboard sequence number of that write (CloseClipboard bumps it, so it's read right after close in a read-only
+  reopen that checks the write's own tag is still there: no other write, a Toolbelt mail code included, can supply it), hides the flyout only if the click's session is still open (ending it) and refocuses the target only while no newer
   flyout has opened, both on the UI thread where the flyout is shown, so a reopen can't fall between the check and the act;
   it waits up to 300 ms for the target to come to the front, and sends Ctrl+V only if no newer flyout has opened, the target is the foreground
   window and the sequence number is unchanged, checked immediately before sending. Otherwise nothing is sent and a toast says why ("Not pasted… the item is on the
