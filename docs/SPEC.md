@@ -28,6 +28,26 @@ translucent (`data-glass`). On Windows 10 or with "Transparency effects" off it 
 No accent bars or dots, anywhere (v0.4): state reads from the key value's text color (timer digits amber, an error red, a
 conversion's green glyph), small Lucide icons and the beam. Color semantics: green = OK/new, amber = running/pending,
 red = alert/error, grey/muted = idle. Selection is a plain background (`--card-sel`).
+**Primitives and scales (v0.7)**, defined once in `src/app.css` ("Primitives"); components keep only their layout:
+- Scales (tokens on `:root`): spacing on a 4 px grid (2 for hairline gaps): 2 4 6 8 12 16 20 24; radii `--r-xs` 4
+  (kbd, thumbnails), `--r-sm` 6 (buttons, chips, tabs, nav and menu items), `--r-md` 8 (inputs, list rows, menus,
+  segmented controls), `--r-lg` 10 (cards and sections; the flyout panel stays 8 = the window corners); type `--fs-xs` 11
+  (meta, section headings), `--fs-sm` 12 (hints, small buttons), `--fs-md` 13 (body), `--fs-lg` 15 (card titles, values),
+  `--fs-xl` 16 (page titles), bigger only for digits and codes; control heights `--h-md` 28 and `--h-sm` 24.
+- Buttons: a plain `<button>` is quiet (text or icon, a background on hover); `.btn` boxed (secondary), `.btn.primary`
+  the main action of its group (the selected fill, semibold), `.btn.quiet` boxless with the same metrics, `.small` 24 px;
+  `.icon-btn` a square icon-only button (28, `.small` 24); `.danger` turns red on hover; disabled = faded, no hover. Filled
+  controls (primary, chips, the media transport) hover by mixing 7 % of the foreground into `--card-sel`, never a filter.
+- Fields: inputs and selects 28 px (`.small` 24), radius 8, the focus colour on the border plus the keyboard ring;
+  `aria-invalid` / `.bad` red border. **On/off settings are always a switch** (a checkbox with `role="switch"`, `.switch`,
+  one size) with its label in a `.check` row: Settings (General, Modules, Updates, Data), Settings → Flyout and the
+  flyout's Edit sheet alike. Choices of 2-4 are a segmented control (`.seg`: colour mode, icon size, glow).
+- `.surface` (card colour, the Bold hairline, radius 10) for cards, sections, tiles and sheets; `.menu` for menus and
+  suggestion lists (always opaque `--popup`); `.chip`; `.heading` (11 px semibold caps, muted) for section headings; `h2`
+  page titles; `.hint` (12 px muted) helper text; `.error`, `.ok`, `.err` state text; `kbd`.
+- Icons 16 by default (also in rows and small buttons), 20 in the sidebar, flyout lists and media, the flyout header per
+  FL-2. Focus ring (2 px `--focus`) on every focusable control, for keyboard focus; the flyout search stays ring-less.
+  Hover/press transitions `--fast` (100 ms). The island keeps its own look (night glass); only its tokens are shared.
 **Border beam** (`.beam` in `app.css`): a soft white light (in light mode a soft dark one; colors only from `--beam*` tokens) running around an item's border, only for time-related state: a
 verification code while it is valid (flyout tile, Overview "Latest code", Codes page), a timer in its last 60 s, a fired timer or
 alarm until it is dismissed. It runs only while its window is shown (NF-1) and is a static faint border under
@@ -217,6 +237,9 @@ that changes nothing is not broadcast. Every session has its own event handlers;
 ### Non-functional
 - **NF-1** Idle CPU ≈ 0%; target RAM < 120 MB total (WebView2 included). Animations (beam, progress) never run in a hidden or minimized window.
   UI timers (relative times, clocks) use `ticker` (timers/types.ts): they stop while the window is hidden and refresh on show.
+  (v0.7) Each window loads only its own UI: `main.ts` imports `Flyout.svelte` or `Main.svelte` dynamically, so the flyout
+  parses 166 KB of JS and 37 KB of CSS instead of the whole app's 368 / 66 KB (the main window 345 / 39 KB); heavy editors
+  stay in their own lazy chunks.
 - **NF-2** No telemetry. Network only to the configured mail server (M3), to the allowed HTTPS GitHub release hosts for update checks/downloads (UP-1, can be turned off) and to api.github.com for the About page's changelog (AB-1). OCR and the converter run locally.
 - **NF-3** (v0.6, test-only) Isolated test instance: with `TOOLBELT_DATA_DIR` set (non-empty), that folder replaces `%APPDATA%\Toolbelt` (config, database, scratchpad images) and holds the WebView2 profile (`webview2\`). The instance leaves the real install alone: no single-instance hand-off (it runs beside a running Toolbelt), no global hotkeys (registration reports success), autostart neither read nor written, no update checks and no changelog fetch (no network), no clipboard capture, Windows media sessions never read, and the mail module forced off with Credential Manager never opened (account save/forget refused). Media shows the sessions listed in `<TOOLBELT_DATA_DIR>\fake-media.json` (a JSON array of now-playing objects, current first), only in this mode; the volume (MD-5) is an in-memory fake, real audio levels are never read or set. `pnpm e2e` builds with `TOOLBELT_REQUIRE_ISOLATION=1`, which makes that exe refuse to start without `TOOLBELT_DATA_DIR`, or when it resolves (canonicalized, junctions and links followed, case-insensitive) to or inside the real `%APPDATA%\Toolbelt` or `%LOCALAPPDATA%\dev.toolbelt.app` (taken from the environment and from the profile folder), or when anything inside it (a reused
 folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symbolic link or other reparse point. (ISO-01) Only such a build honours `TOOLBELT_DATA_DIR`; a normal (release) build ignores it completely. Not a user feature.
@@ -489,7 +512,7 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   Every former `eprintln!` goes through `logln!`; a panic hook logs the location (the message only when it's a literal);
   the frontend's uncaught errors and unhandled rejections are logged as a fixed category and a known script location only
   (`log_frontend_error` maps the type to JavaScript's own error constructor names, else `Error`, and reduces the location to
-  `<chunk>.js:<line>:<col>` for one of the app's own Vite chunks (`index`, `editor`, `markdown`, `export`, `DataSettings`; hash
+  `<chunk>.js:<line>:<col>` for one of the app's own Vite chunks (`index`, `Flyout`, `Main`, `history`, `editor`, `markdown`, `markdown-it`, `purify.es`, `export`, `DataSettings`; hash
   dropped), else `unknown`; no asset lookup, since Tauri's resolver falls back to `index.html`). Backup and export failures are
   logged as the operation and the error's kind only (the text before the first `:` or path separator: SQLite's `VACUUM INTO`
   error quotes the destination); Settings still shows the full error. Entries name error kinds and context, never user

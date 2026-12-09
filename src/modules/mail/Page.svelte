@@ -30,7 +30,7 @@
 
 {#if s}
   <div class="page">
-    <div class="conn" class:ok={s.state === 'connected'} class:err={s.state === 'error'}>
+    <div class="conn surface" class:ok={s.state === 'connected'} class:err={s.state === 'error'}>
       <Icon name="shield-check" />
       {#if s.configured}
         <span class="ellipsis" class:shimmer={s.state === 'connecting'}>{s.email} · {stateLabel[s.state]}{s.state === 'connected' ? ` · ${s.read} new email${s.read === 1 ? '' : 's'} read` : ''}{s.error_message ? ` — ${s.error_message}` : ''}</span>
@@ -38,21 +38,21 @@
         <span class="ellipsis">{s.error_message || 'Gmail is not set up.'}</span>
       {/if}
       <span class="grow"></span>
-      <button class="link" onclick={() => invoke('open_main', { view: 'settings:gmail' })}>Settings</button>
+      <button class="btn small" onclick={() => invoke('open_main', { view: 'settings:gmail' })}>Settings</button>
     </div>
-    <p class="muted hint">Codes from new mail are copied automatically and kept in memory for 10 minutes. They are never saved.</p>
+    <p class="hint">Codes from new mail are copied automatically and kept in memory for 10 minutes. They are never saved.</p>
 
-    <h3>This session</h3>
+    <h3 class="heading">This session</h3>
     {#each s.codes as c (c.at)}
       {@const on = live(c, now)}
-      <div class="row" class:live={on}>
+      <div class="row surface" class:live={on}>
         {#if on}<Beam />{/if}
         <Icon name="key-round" />
         <span class="code">{on ? c.code : '••••••'}</span>
         <span class="label ellipsis">{c.sender}</span>
         <span class="muted" title={new Date(c.at).toLocaleString()}>{on ? `${Math.ceil(remaining(c, now) * 10)} min left` : 'Expired'} · {relTime(c.at, now)}</span>
         {#if on}
-          <button class="tool" title="Copy" aria-label="Copy code from {c.sender}" onclick={() => copy(c)}><Icon name="copy" /></button>
+          <button class="icon-btn small" title="Copy" aria-label="Copy code from {c.sender}" onclick={() => copy(c)}><Icon name="copy" /></button>
         {/if}
       </div>
     {:else}
@@ -63,23 +63,17 @@
 
 <style>
   .page { height: 100%; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 4px; max-width: 720px; }
-  .conn { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: 8px; color: var(--muted); }
+  .conn { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--r-md); color: var(--muted); }
   .conn.ok :global(svg) { color: var(--green); }
   .conn.err, .conn.err :global(svg) { color: var(--red); }
   .grow { flex: 1; }
-  .link { font-size: 12px; padding: 2px 10px; background: var(--card-sel); color: var(--text); }
-  .hint { font-size: 12px; margin: 6px 2px 0; }
-  h3 { margin: 14px 0 4px; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-  .row {
-    position: relative; display: flex; align-items: center; gap: 10px; flex-shrink: 0;
-    padding: 8px 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: 8px; color: var(--muted);
-  }
+  .hint { margin: 6px 2px 0; }
+  h3 { margin: 16px 0 4px; }
+  .row { position: relative; display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 8px 12px; border-radius: var(--r-md); color: var(--muted); }
   .row:hover { background: var(--card-hover); }
   .live :global(svg) { color: var(--green); }
-  .code { font: 600 15px ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: 0.06em; min-width: 96px; user-select: none; }
+  .code { font: 600 var(--fs-lg) ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: 0.06em; min-width: 96px; user-select: none; }
   .live .code { color: var(--text); }
   .label { flex: 1; min-width: 0; }
-  .tool { padding: 4px; display: flex; }
-  .tool:hover { color: var(--text); }
-  .empty { padding: 10px 14px; }
+  .empty { padding: 12px 16px; }
 </style>

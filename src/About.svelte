@@ -82,16 +82,16 @@
   <h2>About Toolbelt</h2>
   <div class="ver">
     <span>Version <b>{version || '…'}</b></span>
-    <button class="link" onclick={toUpdates}><Icon name="refresh" /> Settings → Updates</button>
+    <button class="btn small" onclick={toUpdates}><Icon name="refresh" /> Settings → Updates</button>
   </div>
   <nav class="toc" aria-label="On this page">
     {#each [['changelog', 'Changelog'], ['hotkeys', 'Hotkeys'], ['reference', 'Converter reference']] as [id, name] (id)}
-      <button onclick={() => scrollTo(id)}>{name}</button>
+      <button class="btn small" onclick={() => scrollTo(id)}>{name}</button>
     {/each}
   </nav>
 
-  <section id="changelog" aria-busy={loading}>
-    <h3>Changelog</h3>
+  <section id="changelog" class="surface" aria-busy={loading}>
+    <h3 class="heading">Changelog</h3>
     {#if loading}
       {#each [0, 1, 2] as i (i)}<div class="shimmer ph" aria-hidden="true"></div>{/each}
       <span class="sr">Loading the changelog…</span>
@@ -119,13 +119,13 @@
       <p class="muted">
         {#if settings && !settings.check_updates && !error}Update checks are off, so the changelog isn't fetched automatically.{/if}
       </p>
-      <button class="load" onclick={loadLog} disabled={!settings}><Icon name="download" /> Load changelog</button>
+      <button class="btn small" onclick={loadLog} disabled={!settings}><Icon name="download" /> Load changelog</button>
     {/if}
     {#if error}<p class="error">{error}</p>{/if}
   </section>
 
-  <section id="hotkeys">
-    <h3>Hotkeys</h3>
+  <section id="hotkeys" class="surface">
+    <h3 class="heading">Hotkeys</h3>
     <table>
       <tbody>
         {#each hotkeys as [key, what] (what)}
@@ -139,15 +139,15 @@
     <p class="muted note">Change the global hotkeys in Settings.</p>
   </section>
 
-  <section id="reference" class="ref">
-    <h3>Converter reference</h3>
-    <h4>Syntax</h4>
+  <section id="reference" class="surface">
+    <h3 class="heading">Converter reference</h3>
+    <h4 class="heading">Syntax</h4>
     <ul class="syntax">
       <li><code>&lt;number&gt; &lt;unit&gt; to|in|into|as|= &lt;unit&gt;</code> <span class="muted">— case-insensitive; word units also take a plural s; <code>1,000</code> and <code>1_000</code> group digits</span></li>
       <li><code>&lt;time&gt; [&lt;zone&gt;] to|in|into &lt;zone&gt;</code> <span class="muted">— time is <code>14:30</code>, <code>9am</code>, <code>9:15pm</code>; no source zone = local</span></li>
       <li><code>now in &lt;zone&gt;</code>, <code>time in &lt;zone&gt;</code></li>
     </ul>
-    <h4>Units</h4>
+    <h4 class="heading">Units</h4>
     {#each table as cat (cat.dim)}
       <div class="cat">
         <span class="name">{cat.name}</span>
@@ -158,7 +158,7 @@
       </div>
     {/each}
     <p class="muted note">Data: KB = 1000 B, KiB = 1024 B; bits are spelled out (<code>mbit</code>). Year = 365.25 days.</p>
-    <h4>Time zones</h4>
+    <h4 class="heading">Time zones</h4>
     <ul class="syntax">
       <li>City names from the IANA database (<code>paris</code>, <code>new york</code>, <code>sao paulo</code>) and IANA ids (<code>Europe/Paris</code>)</li>
       <li><code>UTC+2</code>, <code>GMT-5:30</code> (fixed offsets), <code>local</code> / <code>here</code></li>
@@ -172,43 +172,39 @@
 </div>
 
 <style>
-  .page { height: 100%; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 10px; max-width: 680px; }
-  h2 { margin: 0; font-size: 16px; }
-  h3 { margin: 6px 0 8px; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-  h4 { margin: 10px 0 4px; font-size: 10.5px; font-weight: 400; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-  section { background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: 8px; padding: 8px 14px 12px; font-size: 12.5px; }
+  .page { height: 100%; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; max-width: 680px; }
+  h3 { margin: 0 0 8px; }
+  h4 { margin: 12px 0 4px; font-weight: 400; }
+  section { padding: 12px 16px; font-size: var(--fs-sm); }
   .ver { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .link, .load, .toc button { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); border: 1px solid var(--border); padding: 3px 10px; }
-  .link:hover, .load:hover, .toc button:hover { color: var(--text); }
   .toc { display: flex; gap: 6px; flex-wrap: wrap; }
-  .ph { height: 54px; border-radius: 6px; margin-bottom: 8px; }
+  .ph { height: 54px; border-radius: var(--r-sm); margin-bottom: 8px; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   details { border-top: 1px solid var(--border); padding: 6px 0; }
   details:first-child { border-top: 0; }
   summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; padding: 2px 0; }
-  .tag { font-size: 10.5px; color: var(--amber); }
+  .tag { font-size: var(--fs-xs); color: var(--amber); }
   .md { line-height: 1.55; overflow-wrap: anywhere; }
-  .md :global(:is(h1, h2, h3, h4, h5, h6)) { font-size: 12.5px; margin: 10px 0 4px; }
-  .md :global(:is(ul, ol)) { margin: 4px 0; padding-left: 18px; }
+  .md :global(:is(h1, h2, h3, h4, h5, h6)) { font-size: var(--fs-md); margin: 12px 0 4px; }
+  .md :global(:is(ul, ol)) { margin: 4px 0; padding-left: 20px; }
   .md :global(p) { margin: 4px 0; }
-  .md :global(pre) { overflow-x: auto; background: var(--bg); padding: 6px 8px; border-radius: 6px; }
-  .md :global(blockquote) { margin: 4px 0; padding-left: 10px; border-left: 2px solid var(--border); color: var(--muted); }
+  .md :global(pre) { overflow-x: auto; background: var(--bg); padding: 6px 8px; border-radius: var(--r-sm); }
+  .md :global(blockquote) { margin: 4px 0; padding-left: 12px; border-left: 2px solid var(--border); color: var(--muted); }
   .md :global(a), .gh { color: var(--focus); }
   .md :global(a:not([href])) { color: inherit; } /* a link the sanitizer disarmed (not https) */
-  .gh { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 11.5px; text-decoration: none; }
+  .gh { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: var(--fs-xs); text-decoration: none; }
   .gh:hover { text-decoration: underline; }
   table { border-collapse: collapse; width: 100%; }
   td { padding: 4px 8px 4px 0; vertical-align: top; border-top: 1px solid var(--border); }
   tr:first-child td { border-top: 0; }
   td:first-child { white-space: nowrap; width: 1%; }
-  kbd, code, .md :global(code) { font: 11.5px 'Cascadia Mono', Consolas, monospace; background: var(--bg); padding: 1px 5px; border-radius: 4px; }
+  kbd, code, .md :global(code) { font: var(--fs-xs) 'Cascadia Mono', Consolas, monospace; color: inherit; background: var(--bg); border: 0; padding: 1px 4px; border-radius: var(--r-xs); }
   .syntax { margin: 0; padding-left: 16px; line-height: 1.6; }
-  .cat { display: grid; grid-template-columns: 82px 1fr auto; gap: 8px; align-items: start; padding: 5px 0; border-top: 1px solid var(--border); }
+  .cat { display: grid; grid-template-columns: 82px 1fr auto; gap: 8px; align-items: start; padding: 4px 0; border-top: 1px solid var(--border); }
   .cat:first-of-type { border-top: 0; }
   .name { color: var(--muted); }
   .units, .zones { display: flex; flex-wrap: wrap; gap: 2px 12px; line-height: 1.5; }
   .u b { font-weight: 600; margin-right: 4px; }
-  .ex { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .ex { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
   .note { margin: 6px 0 2px; }
-  .error { color: var(--red); }
 </style>

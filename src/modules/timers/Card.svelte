@@ -68,23 +68,23 @@
       {#each PRESETS as p (p)}<button class="chip" title="Start a {p} min timer" onclick={() => preset(p)}>{p}m</button>{/each}
     </div>
   {/if}
-  <input bind:value={input} {onkeydown} oninput={() => (error = '')} onkeyup={(e) => e.key === 'Escape' && (adding = false)}
+  <input class="small" bind:value={input} {onkeydown} oninput={() => (error = '')} onkeyup={(e) => e.key === 'Escape' && (adding = false)}
     use:focus={autofocus} placeholder="25m tea · 14:30 meeting" spellcheck="false" aria-label="Add timer" />
   {#if error}<div class="error">{error}</div>{/if}
 {/snippet}
 
-<div class="card" class:big>
+<div class="card surface" class:big>
   {#if big ? shown.some((t) => urgent(t, now)) : next && urgent(next, now)}<Beam />{/if}
   {#if big}
-    <h3>Timers</h3>
+    <h3 class="heading">Timers</h3>
     {#each shown as t (t.id)}
       <div class="row" class:fired={t.state === 'fired'}>
         <span class="label ellipsis">{name(t)}</span>
         {#if t.state === 'fired'}
-          <button class="dismiss" onclick={() => dismiss(t)}>Dismiss</button>
+          <button class="btn small" onclick={() => dismiss(t)}>Dismiss</button>
         {:else}
           <span class="left"><Digits text={left(t, now)} /></span>
-          <button class="x" title="Cancel" aria-label="Cancel {name(t)}" onclick={() => cancel(t)}><Icon name="x" size={12} /></button>
+          <button class="icon-btn small danger" title="Cancel" aria-label="Cancel {name(t)}" onclick={() => cancel(t)}><Icon name="x" /></button>
         {/if}
       </div>
     {:else}
@@ -95,11 +95,11 @@
     <div class="row head" class:fired={next?.state === 'fired'}>
       <span class="label ellipsis">{next ? name(next) : 'Timers'}</span>
       {#if next && pending(next)}
-        <button class="x" title="Cancel" aria-label="Cancel {name(next)}" onclick={() => cancel(next)}><Icon name="x" /></button>
+        <button class="icon-btn small danger" title="Cancel" aria-label="Cancel {name(next)}" onclick={() => cancel(next)}><Icon name="x" /></button>
       {/if}
     </div>
     {#if next?.state === 'fired'}
-      <button class="dismiss big-btn" onclick={() => dismiss(next)}>Dismiss</button>
+      <button class="btn small big-btn" onclick={() => dismiss(next)}>Dismiss</button>
     {:else if next}
       <span class="countdown" class:paused={next.state === 'paused'} title={next.state === 'paused' ? 'Paused' : undefined}><Digits text={left(next, now)} /></span>
     {:else}
@@ -107,50 +107,33 @@
     {/if}
     {#if adding}
       {@render field(true)}
-      <button class="add" onclick={() => (adding = false)}>close</button>
+      <button class="btn small quiet add" onclick={() => (adding = false)}>close</button>
     {:else}
       <div class="foot">
         {#if shown.length > 1}<span>+{shown.length - 1} more ·</span>{/if}
-        <button class="add" onclick={() => (adding = true)}><Icon name="plus" size={12} /> add…</button>
+        <button class="btn small quiet add" onclick={() => (adding = true)}><Icon name="plus" /> add…</button>
       </div>
     {/if}
   {/if}
 </div>
 
 <style>
-  .card {
-    position: relative;
-    min-width: 0;
-    padding: 6px 8px 8px 10px;
-    background: var(--card);
-    box-shadow: inset 0 0 0 1px var(--edge);
-    border-radius: 9px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .card.big { padding: 10px 12px 12px; gap: 4px; }
-  h3 { margin: 0 0 4px; font-size: 10.5px; font-weight: 400; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-  .row { display: flex; align-items: center; gap: 6px; min-height: 22px; }
-  .head .label { color: var(--muted); font-size: 12px; }
+  .card { position: relative; min-width: 0; padding: 6px 8px 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+  .card.big { padding: 12px; gap: 4px; }
+  h3 { margin: 0 0 4px; }
+  .row { display: flex; align-items: center; gap: 6px; min-height: var(--h-sm); }
+  .head .label { color: var(--muted); font-size: var(--fs-sm); }
   .label { flex: 1; min-width: 0; }
   .big .label { font-weight: 600; }
   .row.fired .label { color: var(--red); }
   .countdown { font: 600 18px/1.3 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; color: var(--amber); }
-  .countdown.muted { color: var(--muted); }
-  .countdown.paused { color: var(--muted); }
-  .left { font-weight: 600; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--amber); }
-  .x { color: var(--muted); padding: 3px; display: flex; }
-  .x:hover { color: var(--red); }
-  .dismiss { padding: 1px 8px; background: var(--card-sel); font-size: 12px; }
+  .countdown.muted, .countdown.paused { color: var(--muted); }
+  .left { font-weight: 600; font-size: var(--fs-lg); font-variant-numeric: tabular-nums; color: var(--amber); }
   .big-btn { align-self: flex-start; margin: 2px 0; color: var(--red); }
-  .foot { display: flex; align-items: center; gap: 2px; color: var(--muted); font-size: 12px; }
-  .add { display: flex; align-items: center; gap: 3px; padding: 1px 4px; color: var(--muted); font-size: 12px; }
-  .add:hover { color: var(--text); }
+  .foot { display: flex; align-items: center; gap: 2px; color: var(--muted); font-size: var(--fs-sm); }
+  .add { align-self: flex-start; padding: 0 4px; }
   .none { padding: 2px 0 4px; }
-  input { padding: 4px 8px; font-size: 12px; min-width: 0; margin-top: 2px; }
-  .error { color: var(--red); font-size: 11px; }
-  .presets { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
-  .chip { padding: 1px 6px; font-size: 11.5px; background: var(--card-sel); font-variant-numeric: tabular-nums; }
-  .chip:hover { filter: brightness(1.3); }
+  input { margin-top: 2px; }
+  .presets { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+  .chip { font-variant-numeric: tabular-nums; }
 </style>

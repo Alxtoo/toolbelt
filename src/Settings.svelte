@@ -217,13 +217,13 @@
 </script>
 
 {#snippet err(field: Field)}
-  {#if fieldErr[field]}<span class="err field" id="err-{field}">{fieldErr[field]}</span>{/if}
+  {#if fieldErr[field]}<span class="error" id="err-{field}">{fieldErr[field]}</span>{/if}
 {/snippet}
 
 {#if s}
   <div class="top">
     <h2>Settings <span class="saved" class:on={saved} aria-live="polite">{saved ? 'Saved' : ''}</span></h2>
-    {#if s.config_problem}<p class="err field" role="alert">{s.config_problem}</p>{/if}
+    {#if s.config_problem}<p class="error" role="alert">{s.config_problem}</p>{/if}
     <div class="tabs" role="tablist" aria-label="Settings sections">
       {#each tabs as [id, label, fields] (id)}
         <button type="button" role="tab" id="tab-{id}" aria-selected={tab === id} aria-controls="settings-panel" tabindex={tab === id ? 0 : -1}
@@ -234,7 +234,7 @@
   <div id="settings-panel" role="tabpanel" aria-labelledby="tab-{tab}">
     {#if tab === 'general'}
       <section class="settings">
-        <label>
+        <label class="labeled">
           <span>Clipboard history limit</span>
           <input type="number" min="1" max="100000" bind:value={s.history_limit} class:bad={fieldErr.history_limit} aria-invalid={!!fieldErr.history_limit}
             aria-describedby={fieldErr.history_limit ? 'err-history_limit' : undefined}
@@ -242,7 +242,7 @@
           {@render err('history_limit')}
         </label>
         <label class="check">
-          <input type="checkbox" bind:checked={s.start_with_windows} onchange={() => edit('start_with_windows')} />
+          <input type="checkbox" role="switch" class="switch" bind:checked={s.start_with_windows} onchange={() => edit('start_with_windows')} />
           <span>Start with Windows</span>
         </label>
         {@render err('start_with_windows')}
@@ -258,7 +258,7 @@
             </label>
           {/each}
         </div>
-        <div class="modes" role="radiogroup" aria-label="Color mode">
+        <div class="seg" role="radiogroup" aria-label="Color mode">
           {#each colorModes as [id, label] (id)}
             <label class:on={s.mode === id}>
               <input type="radio" name="mode" value={id} checked={s.mode === id} onchange={() => ((s!.mode = id), edit('mode'))} />
@@ -287,7 +287,7 @@
           {#each modules as m (m.id)}
             {@const on = s.modules[m.id] ?? true}
             {@const piece = pieceOf(m.id)}
-            <div class="mod" class:off={!on}>
+            <div class="mod surface" class:off={!on}>
               <div class="mod-head">
                 <span class="mod-icon"><Icon name={m.icon} size={16} /></span>
                 <b>{m.name}</b>
@@ -296,8 +296,8 @@
               </div>
               <span class="mod-desc">{blurbs[m.id] ?? ''}</span>
               {#if piece}
-                <label class="mod-show">
-                  <input type="checkbox" role="switch" class="switch small" checked={shownOn(piece)} disabled={!on}
+                <label class="check mod-show">
+                  <input type="checkbox" role="switch" class="switch" checked={shownOn(piece)} disabled={!on}
                     onchange={(e) => showOn(piece, e.currentTarget.checked)} />
                   <span>{piece === 'tools' ? 'Quick actions on Overview' : 'Show on Overview'}</span>
                 </label>
@@ -311,7 +311,7 @@
     {:else if tab === 'shortcuts'}
       <section class="settings">
         {#each hotkeyFields as [field, label, placeholder] (field)}
-          <label>
+          <label class="labeled">
             <span>{label}</span>
             <input bind:value={s[field]} {placeholder} spellcheck="false" class:bad={fieldErr[field]} aria-invalid={!!fieldErr[field]}
               aria-describedby={fieldErr[field] ? `err-${field}` : undefined} oninput={() => edit(field, 500)} onblur={() => flush(field)} onkeydown={enter(field)} />
@@ -323,51 +323,51 @@
       <form class="settings" onsubmit={(e) => (e.preventDefault(), mailSave())}>
         <p class="hint">Verification codes from Gmail, copied for you.</p>
         {#if mail?.configured}
-          <div class="state" class:ok={mail.state === 'connected'} class:err={mail.state === 'error'} class:shimmer={mail.state === 'connecting'}>
+          <div class="hint" class:ok={mail.state === 'connected'} class:err={mail.state === 'error'} class:shimmer={mail.state === 'connecting'}>
             {mail.email} · {stateLabel[mail.state]}{mail.error_message ? ` — ${mail.error_message}` : ''}
           </div>
         {/if}
-        <label>
+        <label class="labeled">
           <span>Gmail address</span>
           <input type="email" bind:value={email} placeholder="you@gmail.com" autocomplete="off" spellcheck="false" />
         </label>
-        <label>
+        <label class="labeled">
           <span>App password</span>
           <input type="password" bind:value={password} placeholder={mail?.configured ? 'Stored — enter a new one to replace it' : '16 letters'} autocomplete="new-password" spellcheck="false" />
         </label>
         <p class="hint">Needs 2-Step Verification. Create one in Google Account → Security → 2-Step Verification → App passwords.</p>
         <div class="row">
-          <button type="submit" class="primary" disabled={busy || !email || !password}>Test & Save</button>
-          {#if mail?.configured}<button type="button" disabled={busy} onclick={mailForget}>Forget</button>{/if}
-          {#if mailMsg}<span class:ok={mailMsg.ok && !busy} class:shimmer={busy} class:err={!mailMsg.ok}>{mailMsg.msg}</span>{/if}
+          <button type="submit" class="btn primary" disabled={busy || !email || !password}>Test & Save</button>
+          {#if mail?.configured}<button type="button" class="btn" disabled={busy} onclick={mailForget}>Forget</button>{/if}
+          {#if mailMsg}<span class="hint" class:ok={mailMsg.ok && !busy} class:shimmer={busy} class:err={!mailMsg.ok}>{mailMsg.msg}</span>{/if}
         </div>
       </form>
     {:else if tab === 'updates'}
       <section class="settings" id="updates">
         <label class="check">
-          <input type="checkbox" bind:checked={s.check_updates} onchange={() => edit('check_updates')} />
+          <input type="checkbox" role="switch" class="switch" bind:checked={s.check_updates} onchange={() => edit('check_updates')} />
           <span>Check for updates daily (github.com)</span>
         </label>
         {@render err('check_updates')}
         {#if upd}
-          <div class="state">
+          <div class="hint">
             Toolbelt {upd.current}
             {#if upd.available}· <span class="ok">{upd.available} is available</span>
             {:else if upd.checked_at && !upd.error}· up to date{/if}
             {#if upd.checked_at}· checked {new Date(upd.checked_at).toLocaleString()}{/if}
           </div>
-          {#if upd.error}<div class="state err">{upd.error}</div>{/if}
+          {#if upd.error}<div class="hint err">{upd.error}</div>{/if}
           {#if progress}
-            <div class="state shimmer">
+            <div class="hint shimmer">
               Downloading {mb(progress.downloaded)}{progress.total ? ` / ${mb(progress.total)}` : ''} MB… Toolbelt restarts when it's installed.
             </div>
             <progress max={progress.total ?? undefined} value={progress.total ? progress.downloaded : undefined}></progress>
           {/if}
-          {#if installErr}<div class="state err">{installErr}</div>{/if}
+          {#if installErr}<div class="hint err">{installErr}</div>{/if}
           <div class="row">
-            <button type="button" disabled={upd.checking || !!progress} onclick={() => invoke('update_check')}><Icon name="refresh" /> <span class:shimmer={upd.checking}>{upd.checking ? 'Checking…' : 'Check now'}</span></button>
+            <button type="button" class="btn" disabled={upd.checking || !!progress} onclick={() => invoke('update_check')}><Icon name="refresh" /> <span class:shimmer={upd.checking}>{upd.checking ? 'Checking…' : 'Check now'}</span></button>
             {#if upd.available}
-              <button type="button" class="primary" disabled={!!progress} onclick={install}><Icon name="download" /> Install {upd.available} and restart</button>
+              <button type="button" class="btn primary" disabled={!!progress} onclick={install}><Icon name="download" /> Install {upd.available} and restart</button>
             {/if}
           </div>
         {/if}
@@ -375,86 +375,49 @@
     {:else if tab === 'data'}
       {#await import('./lib/DataSettings.svelte') then m}<m.default />{/await}
     {/if}
-    {#if general}<p class="err field general" role="alert">{general}</p>{/if}
+    {#if general}<p class="error general" role="alert">{general}</p>{/if}
   </div>
 {/if}
 
 <style>
-  .top { padding: 20px 24px 0; display: flex; flex-direction: column; gap: 10px; }
+  .top { padding: 20px 24px 0; display: flex; flex-direction: column; gap: 12px; }
   /* Sub-section tabs: a wrapping row (no horizontal scroll at the window's 640 px minimum). */
   .tabs { display: flex; flex-wrap: wrap; gap: 2px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-  .tabs button { padding: 4px 10px; border-radius: 6px; font-size: 13px; color: var(--muted); background: none; }
+  .tabs button { height: var(--h-md); padding: 0 10px; color: var(--muted); }
   .tabs button:hover { color: var(--text); }
   .tabs button.on { color: var(--text); background: var(--card-sel); }
   .tabs button.bad { color: var(--red); }
   .settings { max-width: 420px; padding: 16px 24px 20px; display: flex; flex-direction: column; gap: 12px; }
   .settings.wide { max-width: 700px; }
   .general { margin: 0 24px 20px; }
-  .saved { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--muted); opacity: 0; transition: opacity 200ms; }
+  .saved { margin-left: 8px; font-size: var(--fs-sm); font-weight: 400; color: var(--muted); opacity: 0; transition: opacity 200ms; }
   .saved.on { opacity: 1; }
   .mods { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; }
-  .mod {
-    display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; min-width: 0;
-    background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: 10px; transition: opacity var(--fast);
-  }
+  .mod { display: flex; flex-direction: column; gap: 4px; padding: 12px; min-width: 0; transition: opacity var(--fast); }
   .mod.off { opacity: 0.6; }
   .mod-head { display: flex; align-items: center; gap: 8px; }
   .mod-head b { flex: 1; min-width: 0; font-weight: 600; }
-  .mod-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--card-sel); color: var(--text); }
-  .mod-desc { color: var(--muted); font-size: 12px; line-height: 1.35; }
-  .mod-show { flex-direction: row; align-items: center; gap: 8px; margin-top: auto; padding-top: 4px; }
-  .mod-show > span { color: var(--muted); font-size: 12px; }
-  /* Toggle switch (a checkbox with role="switch"). */
-  .switch {
-    appearance: none; flex: none; position: relative; width: 30px; height: 18px; margin: 0; padding: 0; cursor: pointer;
-    border-radius: 9px; border: 1px solid var(--border); background: var(--card-sel); transition: background var(--fast);
-  }
-  .switch::after {
-    content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
-    background: var(--muted); transition: translate var(--fast), background var(--fast);
-  }
-  .switch:checked { background: var(--green); border-color: transparent; }
-  .switch:checked::after { translate: 12px 0; background: #fff; }
-  .switch.small { width: 26px; height: 16px; }
-  .switch.small::after { width: 10px; height: 10px; }
-  .switch.small:checked::after { translate: 10px 0; }
-  .switch:disabled { opacity: 0.5; cursor: default; }
-  @media (prefers-reduced-motion: reduce) { .switch, .switch::after { transition: none; } }
-  h2 { margin: 0 0 4px; font-size: 16px; }
-  label { display: flex; flex-direction: column; gap: 4px; }
-  label > span { color: var(--muted); font-size: 12px; }
-  .check { flex-direction: row; align-items: center; gap: 8px; }
-  .check > span { color: var(--text); font-size: 13px; }
-  .check:has(input:disabled) > span { color: var(--muted); }
+  .mod-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-md); background: var(--card-sel); color: var(--text); }
+  .mod-desc { color: var(--muted); font-size: var(--fs-sm); line-height: 1.35; }
+  .mod-show { margin-top: auto; padding-top: 4px; color: var(--muted); font-size: var(--fs-sm); }
+  /* A text field with its label above. */
+  .labeled { display: flex; flex-direction: column; gap: 4px; }
+  .labeled > span:first-child { color: var(--muted); font-size: var(--fs-sm); }
   .row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
-  .primary { background: var(--card-sel); padding: 6px 16px; border: 1px solid var(--border); }
-  .hint, .state { margin: 0; color: var(--muted); font-size: 12px; }
-  .row button { display: flex; align-items: center; gap: 6px; }
-  input.bad { border-color: var(--red); }
-  .field { font-size: 12px; }
   progress { width: 100%; accent-color: var(--green); }
   .looks { display: flex; gap: 8px; }
-  .look { flex: 1; flex-direction: row; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+  .look { flex: 1; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-md); cursor: pointer; }
   .look.on { border-color: var(--focus); background: var(--card); }
   .look input { position: absolute; opacity: 0; pointer-events: none; }
   .look:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
-  .look > span:last-child { display: flex; flex-direction: column; color: var(--text); font-size: 13px; }
-  .look .hint { font-size: 11px; }
+  .look > span:last-child { display: flex; flex-direction: column; }
+  .look .hint { font-size: var(--fs-xs); }
   /* The swatches show each look in the current color mode (--popup: an opaque page color). */
-  .swatch { width: 30px; height: 30px; flex: none; border-radius: 6px; border: 1px solid var(--border); }
+  .swatch { width: 30px; height: 30px; flex: none; border-radius: var(--r-sm); border: 1px solid var(--border); }
   .swatch.subtle {
     background: radial-gradient(80% 80% at 0% 0%, rgb(52 211 120 / 0.25), transparent 70%), radial-gradient(80% 80% at 100% 100%, rgb(124 92 255 / 0.25), transparent 70%), var(--popup);
   }
   .swatch.bold {
     background: radial-gradient(90% 70% at 10% 0%, rgb(52 211 120 / 0.6), transparent 65%), radial-gradient(80% 70% at 100% 30%, rgb(124 92 255 / 0.6), transparent 65%), radial-gradient(90% 80% at 30% 100%, rgb(0 170 200 / 0.5), transparent 70%), var(--popup);
   }
-  /* Color mode: a segmented control. */
-  .modes { display: flex; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: 8px; }
-  .modes label { flex: 1; flex-direction: row; justify-content: center; padding: 4px 0; border-radius: 6px; color: var(--muted); cursor: pointer; }
-  .modes label:hover { color: var(--text); }
-  .modes label.on { background: var(--card-sel); color: var(--text); }
-  .modes input { position: absolute; opacity: 0; pointer-events: none; }
-  .modes label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
-  .ok { color: var(--green); }
-  .err { color: var(--red); }
 </style>

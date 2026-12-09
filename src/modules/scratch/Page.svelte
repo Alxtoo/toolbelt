@@ -123,10 +123,10 @@
     <button class="item" class:sel={open === null} onclick={() => (open = null)}>
       <Icon name="notebook" /><span class="grow">Scratchpad</span>
     </button>
-    <div class="section">SAVED NOTES</div>
+    <div class="section heading">Saved notes</div>
     {#each notes as n (n.id)}
       {#if renaming === n.id}
-        <input class="rename" bind:value={renameText} use:focusOnMount onblur={rename} maxlength="80" aria-label="Note title"
+        <input class="rename small" bind:value={renameText} use:focusOnMount onblur={rename} maxlength="80" aria-label="Note title"
           onkeydown={(e) => (e.key === 'Enter' ? rename() : e.key === 'Escape' ? (renaming = null) : null)} />
       {:else}
         <div class="item note" class:sel={open === n.id}>
@@ -137,10 +137,10 @@
             <span class="time muted">{relTime(n.updated_at, now)}</span>
           </button>
           <span class="tools">
-            <button title="Rename" aria-label="Rename {n.title}" onclick={() => ((renaming = n.id), (renameText = n.title))}><Icon name="edit" size={12} /></button>
-            <button title="Copy text" aria-label="Copy {n.title}" onclick={() => copy(n)}><Icon name="copy" size={12} /></button>
-            <button class="del" class:armed={confirmDel === n.id} title={confirmDel === n.id ? 'Click again to delete' : 'Delete'}
-              aria-label="Delete {n.title}" onclick={() => del(n)}><Icon name="x" size={12} /></button>
+            <button class="icon-btn small" title="Rename" aria-label="Rename {n.title}" onclick={() => ((renaming = n.id), (renameText = n.title))}><Icon name="edit" /></button>
+            <button class="icon-btn small" title="Copy text" aria-label="Copy {n.title}" onclick={() => copy(n)}><Icon name="copy" /></button>
+            <button class="icon-btn small danger" class:armed={confirmDel === n.id} title={confirmDel === n.id ? 'Click again to delete' : 'Delete'}
+              aria-label="Delete {n.title}" onclick={() => del(n)}><Icon name="x" /></button>
           </span>
         </div>
       {/if}
@@ -151,11 +151,11 @@
   <Splitter bind:size={listW} id="scratch.notes" def={220} min={150} max={420} label="Resize notes list" />
   <section class="editor">
     <header>
-      <h3 class="grow ellipsis">{open === null ? 'Scratchpad' : (current?.title ?? 'Note')}</h3>
-      <button class="action" onclick={() => picker?.click()} title="Insert an image (or paste / drop one)"><Icon name="image" /> Image</button>
+      <h3 class="heading grow ellipsis">{open === null ? 'Scratchpad' : (current?.title ?? 'Note')}</h3>
+      <button class="btn small" onclick={() => picker?.click()} title="Insert an image (or paste / drop one)"><Icon name="image" /> Image</button>
       <input bind:this={picker} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onchange={picked} />
       <div class="menu-wrap" onfocusout={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && (menu = false)}>
-        <button class="action" onclick={() => (menu = !menu)} aria-expanded={menu} aria-haspopup="menu" disabled={!text.trim()}>
+        <button class="btn small" onclick={() => (menu = !menu)} aria-expanded={menu} aria-haspopup="menu" disabled={!text.trim()}>
           <Icon name="download" /> Export
         </button>
         {#if menu}
@@ -168,10 +168,10 @@
         {/if}
       </div>
       {#if open === null}
-        <button class="action" onclick={saveAsNote} disabled={!text.trim()}><Icon name="save" /> Save as note</button>
+        <button class="btn small" onclick={saveAsNote} disabled={!text.trim()}><Icon name="save" /> Save as note</button>
       {:else}
-        {#if current}<button class="action" onclick={() => copy(current)}><Icon name="copy" /> Copy</button>{/if}
-        <button class="action" onclick={() => (open = null)}><Icon name="notebook" /> Back to scratchpad</button>
+        {#if current}<button class="btn small" onclick={() => copy(current)}><Icon name="copy" /> Copy</button>{/if}
+        <button class="btn small" onclick={() => (open = null)}><Icon name="notebook" /> Back to scratchpad</button>
       {/if}
     </header>
     {#if status}<div class="status">{status}</div>{/if}
@@ -184,38 +184,30 @@
 
 <style>
   .page { display: grid; height: 100%; min-height: 0; }
-  nav { min-width: 0; padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
-  .item { display: flex; align-items: center; gap: 8px; text-align: left; padding: 6px 8px; border-radius: 6px; min-width: 0; }
+  nav { min-width: 0; padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+  .item { display: flex; align-items: center; gap: 8px; text-align: left; padding: 6px 8px; border-radius: var(--r-sm); min-width: 0; }
   .item.sel { background: var(--card-sel); }
   .note { padding: 0; }
   .note .open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; text-align: left; padding: 6px 8px; }
   .note .open:hover { background: none; }
   .note:hover { background: var(--card-hover); }
   .note.sel:hover { background: var(--card-sel); }
-  .time { font-size: 11px; white-space: nowrap; }
+  .time { font-size: var(--fs-xs); white-space: nowrap; }
   .tools { display: none; flex: none; }
   .note:hover .tools, .note:focus-within .tools { display: flex; }
   .note:hover .time, .note:focus-within .time { display: none; }
-  .tools button { padding: 4px; color: var(--muted); display: flex; }
-  .tools button:hover { color: var(--text); }
-  .tools .del:hover, .tools .del.armed { color: var(--red); }
+  .armed { color: var(--red); }
   .grow { flex: 1; min-width: 0; }
-  .section { padding: 14px 8px 4px; font-size: 10px; letter-spacing: 0.12em; color: var(--muted); }
-  .rename { margin: 2px 0; padding: 4px 8px; }
-  .empty { padding: 6px 8px; font-size: 12px; line-height: 1.4; }
+  .section { padding: 12px 8px 4px; }
+  .rename { margin: 2px 0; }
+  .empty { padding: 6px 8px; font-size: var(--fs-sm); line-height: 1.4; }
 
   .editor { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; gap: 6px; padding: 12px 20px 0; }
-  h3 { margin: 0; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
-  .action { display: flex; align-items: center; gap: 5px; background: var(--card); border: 1px solid var(--border); padding: 4px 10px; font-size: 12px; }
-  .action:disabled { opacity: 0.4; cursor: default; }
+  header { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 12px 20px 0; }
   .menu-wrap { position: relative; }
-  .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; display: flex; flex-direction: column; min-width: 190px; padding: 4px;
-    background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); }
-  .menu button { display: flex; align-items: center; gap: 8px; padding: 6px 10px; text-align: left; font-size: 12px; border-radius: 5px; }
-  .menu button:hover, .menu button:focus-visible { background: var(--card-hover); }
-  .status { padding: 4px 20px 0; color: var(--green); font-size: 12px; }
-  .error { padding: 4px 20px 0; color: var(--red); font-size: 12px; }
+  .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 190px; }
+  .status { padding: 4px 20px 0; color: var(--green); font-size: var(--fs-sm); }
+  .error { padding: 4px 20px 0; }
   .body { flex: 1; min-height: 0; }
-  .body :global(.card.page) { padding-top: 10px; }
+  .body :global(.card.page) { padding-top: 12px; }
 </style>

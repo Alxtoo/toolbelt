@@ -30,8 +30,8 @@
 </script>
 
 {#if np}
-  <div class="card" class:big>
-    {#if big && !session}<h3>Now playing</h3>{/if}
+  <div class="card surface" class:big>
+    {#if big && !session}<h3 class="heading">Now playing</h3>{/if}
     <div class="row">
       <div class="art">
         {#if np.cover}<img class="glow" src={np.cover} alt="" />{/if}
@@ -55,8 +55,8 @@
     {#if error}<div class="error">{error}</div>{/if}
   </div>
 {:else if big}
-  <div class="card big">
-    <h3>Now playing</h3>
+  <div class="card surface big">
+    <h3 class="heading">Now playing</h3>
     <div class="row muted"><div class="cover"><Icon name="music" size={32} /></div>Nothing playing</div>
   </div>
 {/if}
@@ -72,18 +72,10 @@
 {/snippet}
 
 <style>
-  .card {
-    position: relative;
-    flex-shrink: 0;
-    margin: 0 8px 6px;
-    padding: 8px 10px;
-    background: var(--card);
-    box-shadow: inset 0 0 0 1px var(--edge);
-    border-radius: 9px;
-  }
-  .card.big { margin: 0; padding: 10px 12px 12px; }
-  h3 { margin: 0 0 8px; font-size: 10.5px; font-weight: 400; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-  .row { display: flex; align-items: center; gap: 10px; }
+  .card { position: relative; flex-shrink: 0; margin: 0 8px 6px; padding: 8px 12px; }
+  .card.big { margin: 0; padding: 12px; }
+  h3 { margin: 0 0 8px; }
+  .row { display: flex; align-items: center; gap: 12px; }
   .art { position: relative; flex: none; }
   /* Bold: the cover's own colors, blurred, glow under it. */
   .glow {
@@ -92,20 +84,20 @@
   }
   .cover {
     position: relative;
-    width: 56px; height: 56px; flex: none; border-radius: 7px; overflow: hidden;
+    width: 56px; height: 56px; flex: none; border-radius: var(--r-md); overflow: hidden;
     display: grid; place-items: center; background: var(--card-sel); color: var(--muted);
   }
-  .big .cover { width: 88px; height: 88px; border-radius: 9px; }
+  .big .cover { width: 88px; height: 88px; border-radius: var(--r-lg); }
   .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .title { font-weight: 600; }
-  .big .title { font-size: 15px; }
-  .sub { color: var(--muted); font-size: 12px; }
+  .big .title { font-size: var(--fs-lg); }
+  .sub { color: var(--muted); font-size: var(--fs-sm); }
   .controls { display: flex; justify-content: center; gap: 4px; margin-top: 6px; }
   .big .controls { justify-content: flex-start; margin-top: 8px; }
-  .controls button { width: 28px; height: 26px; display: grid; place-items: center; padding: 0; background: var(--card-sel); }
+  /* Filled transport buttons (the primary-button fill). */
+  .controls button { width: 28px; height: var(--h-sm); display: grid; place-items: center; padding: 0; background: var(--card-sel); }
   .card:not(.big) .controls button { width: 36px; height: 30px; }
-  .controls button:hover:not(:disabled) { filter: brightness(1.3); }
-  .controls button:disabled { opacity: 0.35; }
-  .error { color: var(--red); font-size: 11px; margin-top: 4px; }
+  .controls button:hover:not(:disabled) { background: color-mix(in srgb, var(--card-sel), rgb(var(--ink)) 7%); }
+  .error { margin-top: 4px; }
 </style>

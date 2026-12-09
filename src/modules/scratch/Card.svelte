@@ -92,8 +92,8 @@
   });
 </script>
 
-<div class="card" class:page>
-  {#if !page}<h3>Scratchpad</h3>{/if}
+<div class="card surface" class:page>
+  {#if !page}<h3 class="heading">Scratchpad</h3>{/if}
   {#if page}
     <!-- svelte-ignore a11y_no_static_element_interactions (keys are for the editor inside) -->
     <div class="md" bind:this={host} onkeydown={(e) => e.key !== 'Escape' && e.stopPropagation()}></div>
@@ -105,24 +105,9 @@
 </div>
 
 <style>
-  .card {
-    min-width: 0;
-    padding: 10px 12px 12px;
-    background: var(--card);
-    box-shadow: inset 0 0 0 1px var(--edge);
-    border-radius: 9px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
+  .card { min-width: 0; padding: 12px; display: flex; flex-direction: column; gap: 4px; }
   .card.page { height: 100%; padding: 16px 20px; background: none; box-shadow: none; border-radius: 0; }
-  h3 { margin: 0 0 4px; font-size: 10.5px; font-weight: 400; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-  textarea {
-    font: 12.5px/1.45 'Cascadia Mono', Consolas, monospace; color: var(--text); background: var(--bg);
-    border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; outline: none; resize: none; min-height: 0;
-    height: calc(6 * 1.45em + 14px);
-  }
-  textarea:focus { border-color: var(--focus); }
+  h3 { margin: 0 0 4px; }
+  textarea { font: 12.5px/1.45 'Cascadia Mono', Consolas, monospace; background: var(--bg); resize: none; min-height: 0; height: calc(6 * 1.45em + 14px); }
   .md { flex: 1; min-height: 0; }
-  .error { color: var(--red); font-size: 11px; }
 </style>

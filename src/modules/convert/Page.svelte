@@ -173,7 +173,7 @@
 <div class="page">
   <div class="head">
     <h2>Convert</h2>
-    <button class="ref" onclick={reference}><Icon name="book" /> Reference</button>
+    <button class="btn small quiet" onclick={reference}><Icon name="book" /> Reference</button>
   </div>
   <div class="field">
     <div class="ghost" aria-hidden="true"><span class="typed">{q}</span>{ghost}</div>
@@ -199,7 +199,7 @@
     />
     <!-- Keyboard: the combobox input drives the list (aria-activedescendant); options take mouse clicks only. -->
     <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <ul id="convert-suggestions" role="listbox" aria-label="Suggestions" class="pop" hidden={!open}>
+    <ul id="convert-suggestions" role="listbox" aria-label="Suggestions" class="pop menu" hidden={!open}>
       {#each sug.items as it, i (it.kind + it.insert)}
         <li
           id="convert-opt-{i}"
@@ -215,11 +215,11 @@
       {/each}
     </ul>
   </div>
-  <div class="result" aria-live="polite">
+  <div class="result surface" aria-live="polite">
     {#if result}
       <span class="glyph"><Icon name="convert" /></span>
       <span class="value">= {result.display}</span>
-      <button class="copy" title="Copy {result.copy}" onclick={copy}><Icon name="copy" /> {copied ? 'Copied' : 'Copy'}</button>
+      <button class="btn primary" title="Copy {result.copy}" onclick={copy}><Icon name="copy" /> {copied ? 'Copied' : 'Copy'}</button>
     {:else if problem}
       <span class="problem">{problem}</span>
     {:else}
@@ -228,9 +228,9 @@
   </div>
   {#if error}<div class="error">{error}</div>{/if}
   <div class="hist-head">
-    <h3>History</h3>
+    <h3 class="heading">History</h3>
     {#if history.length}
-      <button class="clear" onclick={clear}>{confirmClear ? 'Click again to clear all' : 'Clear all'}</button>
+      <button class="btn small quiet" onclick={clear}>{confirmClear ? 'Click again to clear all' : 'Clear all'}</button>
     {/if}
   </div>
   {#if history.length}
@@ -242,63 +242,42 @@
             <span class="res ellipsis">= {h.result}</span>
             <span class="muted when">{relTime(h.at, now)}</span>
           </button>
-          <button class="icon" title="Copy {h.copy}" aria-label="Copy {h.copy}" onclick={() => copyEntry(h)}><Icon name="copy" /></button>
-          <button class="icon" title="Delete" aria-label="Delete {h.expr}" onclick={() => remove(h)}><Icon name="x" /></button>
+          <button class="icon-btn" title="Copy {h.copy}" aria-label="Copy {h.copy}" onclick={() => copyEntry(h)}><Icon name="copy" /></button>
+          <button class="icon-btn danger" title="Delete" aria-label="Delete {h.expr}" onclick={() => remove(h)}><Icon name="x" /></button>
         </li>
       {/each}
     </ul>
   {:else}
-    <p class="muted empty">Conversions you copy or keep on screen for a moment show up here.</p>
+    <p class="hint">Conversions you copy or keep on screen for a moment show up here.</p>
   {/if}
 </div>
 
 <style>
-  .page { height: 100%; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 10px; max-width: 620px; }
+  .page { height: 100%; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; max-width: 620px; }
   .head { display: flex; align-items: center; justify-content: space-between; }
-  h2 { margin: 0; font-size: 16px; }
-  h3 { margin: 0; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-  .ref, .clear { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
-  .ref:hover, .clear:hover { color: var(--text); }
   .field { position: relative; }
-  input { position: relative; width: 100%; font-size: 15px; padding: 9px 12px; background: transparent; }
+  /* The big field: taller than the primitives on purpose (the page's one input). */
+  input { position: relative; width: 100%; height: 40px; font-size: var(--fs-lg); padding: 0 12px; background: transparent; }
   /* Under the transparent input: the typed text (invisible) then the ghost completion, same metrics as the input. */
   .ghost {
-    position: absolute; inset: 0; padding: 9px 13px; font-size: 15px; white-space: pre; overflow: hidden;
-    color: var(--muted); pointer-events: none; background: var(--card); border-radius: 8px; display: flex; align-items: center;
+    position: absolute; inset: 0; padding: 0 13px; font-size: var(--fs-lg); white-space: pre; overflow: hidden;
+    color: var(--muted); pointer-events: none; background: var(--card); border-radius: var(--r-md); display: flex; align-items: center;
   }
   .typed { color: transparent; }
-  .pop {
-    position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 5; margin: 0; padding: 4px; list-style: none;
-    background: var(--popup); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow);
-  }
-  .pop li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 9px; border-radius: 6px; cursor: pointer; }
-  .pop li.on { background: var(--card-sel); }
+  .pop { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 5; }
+  .pop li { justify-content: space-between; gap: 12px; }
   .pop .label { font-weight: 600; white-space: pre; }
-  .pop .muted { font-size: 12px; text-align: right; }
+  .pop .muted { font-size: var(--fs-sm); text-align: right; }
   .problem { color: var(--amber); }
-  .result {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-height: 48px;
-    padding: 8px 10px 8px 14px;
-    background: var(--card);
-    box-shadow: inset 0 0 0 1px var(--edge);
-    border-radius: 8px;
-  }
+  .result { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 12px 8px 16px; }
   .glyph { display: flex; color: var(--green); }
   .value { flex: 1; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .copy { display: flex; align-items: center; gap: 6px; background: var(--card-sel); border: 1px solid var(--border); padding: 5px 12px; }
   .hist-head { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
   .history { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
-  .history li { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
+  .history li { display: flex; align-items: center; gap: 2px; border-radius: var(--r-sm); }
   .history li:hover { background: var(--card); }
-  .load { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; text-align: left; padding: 5px 8px; }
+  .load { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; text-align: left; padding: 4px 8px; }
   .load:hover { background: none; }
   .res { font-weight: 600; font-variant-numeric: tabular-nums; }
-  .when { font-size: 11.5px; }
-  .icon { display: flex; color: var(--muted); padding: 5px; }
-  .icon:hover { color: var(--text); }
-  .empty { margin: 0; font-size: 12px; }
-  .error { color: var(--red); font-size: 12px; }
+  .when { font-size: var(--fs-xs); }
 </style>

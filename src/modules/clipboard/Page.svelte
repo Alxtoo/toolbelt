@@ -132,12 +132,12 @@
       <Icon name="pin" /> <span class="grow">Pinned</span> <span class="muted">{counts.pinned}</span>
     </button>
     <div class="section">
-      <span class="grow">COLLECTIONS</span>
-      <button title="New collection" aria-label="New collection" onclick={() => ((editing = 'new'), (editName = ''))}><Icon name="plus" size={12} /></button>
+      <span class="grow heading">Collections</span>
+      <button class="icon-btn small" title="New collection" aria-label="New collection" onclick={() => ((editing = 'new'), (editName = ''))}><Icon name="plus" /></button>
     </div>
     {#each collections as col (col.id)}
       {#if editing === col.id}
-        <input class="name" bind:value={editName} use:focusOnMount onblur={saveCollection}
+        <input class="name small" bind:value={editName} use:focusOnMount onblur={saveCollection}
           onkeydown={(e) => (e.key === 'Enter' ? saveCollection() : e.key === 'Escape' ? (editing = null) : null)} />
       {:else}
         <div class="coll" class:active={filter === `collection:${col.id}`}>
@@ -145,13 +145,13 @@
             ondblclick={() => ((editing = col.id), (editName = col.name))}>
             <Icon name="folder" /> {col.name} <span class="muted">{col.count}</span>
           </button>
-          <button class="tool" title="Rename" aria-label="Rename {col.name}" onclick={() => ((editing = col.id), (editName = col.name))}><Icon name="edit" size={12} /></button>
-          <button class="tool" title="Delete collection" aria-label="Delete {col.name}" onclick={() => deleteCollection(col.id)}><Icon name="x" size={12} /></button>
+          <button class="icon-btn small tool" title="Rename" aria-label="Rename {col.name}" onclick={() => ((editing = col.id), (editName = col.name))}><Icon name="edit" /></button>
+          <button class="icon-btn small tool danger" title="Delete collection" aria-label="Delete {col.name}" onclick={() => deleteCollection(col.id)}><Icon name="x" /></button>
         </div>
       {/if}
     {/each}
     {#if editing === 'new'}
-      <input class="name" placeholder="Collection name" bind:value={editName} use:focusOnMount onblur={saveCollection}
+      <input class="name small" placeholder="Collection name" bind:value={editName} use:focusOnMount onblur={saveCollection}
         onkeydown={(e) => (e.key === 'Enter' ? saveCollection() : e.key === 'Escape' ? (editing = null) : null)} />
     {/if}
   </nav>
@@ -168,7 +168,7 @@
       {#each sorted as c (c.id)}
         <div class="row" class:sel={c.id === selId} role="option" aria-selected={c.id === selId} tabindex="-1"
           onclick={() => (selId = c.id)} ondblclick={() => copy(c)} onkeydown={() => {}}>
-          <span class="c-title"><Icon name={c.kind} /> <span class="ellipsis">{title(c) || '(empty)'}</span>{#if c.pinned}<span class="pin"><Icon name="pin" size={12} /></span>{/if}</span>
+          <span class="c-title"><Icon name={c.kind} /> <span class="ellipsis">{title(c) || '(empty)'}</span>{#if c.pinned}<span class="pin"><Icon name="pin" /></span>{/if}</span>
           <span class="c-type muted">{kindLabel[c.kind]}</span>
           <span class="c-date muted" title={new Date(c.created_at).toLocaleString()}>{relTime(c.created_at, now)}</span>
         </div>
@@ -182,12 +182,12 @@
   <aside>
     {#if sel}
       <div class="actions">
-        <button title="Copy (Enter)" onclick={() => copy(sel)}><Icon name="copy" /> Copy</button>
-        <button title="Pin (Ctrl+P)" onclick={() => pin(sel)}><Icon name="pin" /> {sel.pinned ? 'Unpin' : 'Pin'}</button>
-        <button title="Delete (Del)" class="danger" onclick={() => del(sel)}><Icon name="x" /> Delete</button>
+        <button class="btn small" title="Copy (Enter)" onclick={() => copy(sel)}><Icon name="copy" /> Copy</button>
+        <button class="btn small" title="Pin (Ctrl+P)" onclick={() => pin(sel)}><Icon name="pin" /> {sel.pinned ? 'Unpin' : 'Pin'}</button>
+        <button title="Delete (Del)" class="btn small danger" onclick={() => del(sel)}><Icon name="x" /> Delete</button>
       </div>
       <div class="actions">
-        <select aria-label="Add to collection" value=""
+        <select class="small" aria-label="Add to collection" value=""
           onchange={(e) => { const v = Number(e.currentTarget.value); if (v) addTo(sel, v); e.currentTarget.value = ''; }}>
           <option value="">Add to…</option>
           {#each collections.filter((col) => !sel.collections.includes(col.id)) as col (col.id)}
@@ -195,11 +195,11 @@
           {/each}
         </select>
         {#if collId !== null}
-          <button onclick={() => removeFrom(sel, collId)}>Remove from collection</button>
+          <button class="btn small" onclick={() => removeFrom(sel, collId)}>Remove from collection</button>
         {/if}
       </div>
       <div class="meta muted">{kindLabel[sel.kind]} · {new Date(sel.created_at).toLocaleString()}</div>
-      <div class="preview">
+      <div class="preview surface">
         {#if sel.kind === 'image'}
           {#if detail.img}<img src={detail.img} alt={sel.text} />{/if}
         {:else if sel.kind === 'files'}
@@ -219,30 +219,29 @@
 
 <style>
   .page { display: grid; height: 100%; min-height: 0; }
-  nav { min-width: 0; padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+  nav { min-width: 0; padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
   nav button { display: flex; align-items: center; gap: 8px; text-align: left; padding: 6px 8px; }
   nav .active, nav button.active { background: var(--card-sel); }
   .grow { flex: 1; min-width: 0; }
-  .section { display: flex; align-items: center; padding: 14px 8px 4px; font-size: 10px; letter-spacing: 0.12em; color: var(--muted); }
-  .section button { padding: 2px 4px; }
-  .coll { display: flex; align-items: center; border-radius: 6px; }
-  .coll .tool { opacity: 0; padding: 4px; color: var(--muted); }
-  .coll:hover .tool { opacity: 1; }
-  .name { margin: 2px 0; padding: 4px 8px; }
+  .section { display: flex; align-items: center; padding: 12px 0 4px 8px; }
+  .coll { display: flex; align-items: center; border-radius: var(--r-sm); }
+  .coll .tool { opacity: 0; }
+  .coll:hover .tool, .coll .tool:focus-visible { opacity: 1; }
+  .name { margin: 2px 0; }
 
-  .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 10px; gap: 8px; container-type: inline-size; }
+  .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px 8px; gap: 8px; container-type: inline-size; }
   .thead, .row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 100px; align-items: center; gap: 8px; }
   /* A narrow list (small window, wide side panels) keeps title and date; the icon already shows the type. */
   @container (max-width: 320px) {
     .thead, .row { grid-template-columns: minmax(0, 1fr) auto; }
     .c-type { display: none; }
   }
-  .thead { padding: 0 10px; font-size: 11px; color: var(--muted); }
+  .thead { padding: 0 12px; font-size: var(--fs-xs); color: var(--muted); }
   .thead button { text-align: left; padding: 2px 0; color: var(--muted); }
-  .tbody { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
+  .tbody { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
   .row {
-    flex-shrink: 0; padding: 7px 10px; background: var(--card);
-    border-radius: 8px; cursor: default; transition: background var(--fast);
+    flex-shrink: 0; padding: 8px 12px; background: var(--card);
+    border-radius: var(--r-md); cursor: default; transition: background var(--fast);
   }
   .row:hover { background: var(--card-hover); }
   .row.sel { background: var(--card-sel); }
@@ -250,17 +249,14 @@
   .c-title :global(svg) { flex-shrink: 0; }
   .pin { color: var(--amber); display: inline-flex; }
 
-  aside { min-width: 0; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  aside { min-width: 0; padding: 12px 8px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   .actions { display: flex; gap: 4px; flex-wrap: wrap; }
-  .actions button { display: flex; align-items: center; gap: 4px; background: var(--card); }
-  .actions button:hover { background: var(--card-hover); }
-  .actions select { flex: 1; min-width: 0; padding: 4px 6px; }
-  .danger:hover { color: var(--red); }
-  .meta { font-size: 11px; }
-  .preview { flex: 1; overflow: auto; background: var(--card); border-radius: 8px; padding: 8px; }
+  .actions select { flex: 1; }
+  .meta { font-size: var(--fs-xs); }
+  .preview { flex: 1; overflow: auto; padding: 8px; }
   .preview pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12px/1.45 Consolas, "Cascadia Mono", monospace; }
-  .preview img { max-width: 100%; display: block; border-radius: 4px; }
+  .preview img { max-width: 100%; display: block; border-radius: var(--r-xs); }
   .preview ul { margin: 0; padding-left: 16px; }
-  details { margin-top: 10px; }
+  details { margin-top: 12px; }
   .empty { padding: 24px; text-align: center; }
 </style>

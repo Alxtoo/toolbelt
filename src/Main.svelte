@@ -80,7 +80,7 @@
   /* min-height 0: in a short window (400 px, every module on) the rows shrink toward 28 px instead of pushing Settings
      and Collapse out of sight; below that the rail scrolls. */
   nav { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; background: var(--rail); border-right: 1px solid var(--border); min-height: 0; overflow-y: auto; scrollbar-width: none; }
-  nav button { display: flex; align-items: center; gap: 10px; height: 36px; min-height: 28px; padding: 0 8px; border-radius: 7px; color: var(--muted); text-align: left; white-space: nowrap; }
+  nav button { display: flex; align-items: center; gap: 10px; height: 36px; min-height: 28px; padding: 0 8px; border-radius: var(--r-md); color: var(--muted); text-align: left; white-space: nowrap; }
   .collapsed nav { padding: 10px 8px; }
   .collapsed .label { display: none; }
   .collapsed nav button { justify-content: center; padding: 0; }

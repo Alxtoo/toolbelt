@@ -91,59 +91,59 @@
 </script>
 
 {#snippet copyButtons(h: string)}
-  <button class="small" title="Copy {h}" onclick={() => copy(h, false)}>{copied === h + false ? 'Copied' : 'hex'}</button>
-  <button class="small" title="Copy as rgb()" onclick={() => copy(h, true)}>{copied === h + true ? 'Copied' : 'rgb'}</button>
+  <button class="btn small quiet" title="Copy {h}" onclick={() => copy(h, false)}>{copied === h + false ? 'Copied' : 'hex'}</button>
+  <button class="btn small quiet" title="Copy as rgb()" onclick={() => copy(h, true)}>{copied === h + true ? 'Copied' : 'rgb'}</button>
 {/snippet}
 
 <div class="page">
   <div class="bar">
-    <button class="primary" onclick={() => invoke('color_start')}><Icon name="pipette" /> Pick a color</button>
-    <button class="primary" onclick={() => open(editing ? hex : '#3CCF8E')}><Icon name="plus" /> New color</button>
+    <button class="btn primary" onclick={() => invoke('color_start')}><Icon name="pipette" /> Pick a color</button>
+    <button class="btn" onclick={() => open(editing ? hex : '#3CCF8E')}><Icon name="plus" /> New color</button>
   </div>
   {#if error}<div class="error">{error}</div>{/if}
 
   {#if editing}
-    <section class="editor" aria-label="Color editor">
+    <section class="editor surface" aria-label="Color editor">
       <div class="preview" style:background={hex}></div>
       <div class="fields">
         <div class="line">
-          <label>Hex <input class="hex" value={hexText} oninput={(e) => onHex(e.currentTarget.value)} spellcheck="false" maxlength="7" /></label>
-          <label class="grow">Name <input bind:value={name} placeholder="optional" maxlength="100" /></label>
+          <label>Hex <input class="hex small" value={hexText} oninput={(e) => onHex(e.currentTarget.value)} spellcheck="false" maxlength="7" /></label>
+          <label class="grow">Name <input class="small" bind:value={name} placeholder="optional" maxlength="100" /></label>
         </div>
         {#each channels as k (k)}
           <label class="slider">
             <span>{k.toUpperCase()}</span>
             <input type="range" min="0" max="255" value={rgb[k]} oninput={(e) => setRgb({ ...rgb, [k]: Number(e.currentTarget.value) })} aria-label={k.toUpperCase()} />
-            <input type="number" min="0" max="255" value={rgb[k]} oninput={(e) => setRgb({ ...rgb, [k]: num(e.currentTarget.value, 255) })} aria-label="{k.toUpperCase()} value" />
+            <input class="small" type="number" min="0" max="255" value={rgb[k]} oninput={(e) => setRgb({ ...rgb, [k]: num(e.currentTarget.value, 255) })} aria-label="{k.toUpperCase()} value" />
           </label>
         {/each}
         {#each hslParts as [k, max, label] (k)}
           <label class="slider">
             <span>{label}</span>
             <input type="range" min="0" {max} value={Math.round(hsl[k])} oninput={(e) => setHsl({ ...hsl, [k]: Number(e.currentTarget.value) })} aria-label={label} />
-            <input type="number" min="0" {max} value={Math.round(hsl[k])} oninput={(e) => setHsl({ ...hsl, [k]: num(e.currentTarget.value, max) })} aria-label="{label} value" />
+            <input class="small" type="number" min="0" {max} value={Math.round(hsl[k])} oninput={(e) => setHsl({ ...hsl, [k]: num(e.currentTarget.value, max) })} aria-label="{label} value" />
           </label>
         {/each}
         <div class="line actions">
-          <button class="primary" onclick={() => save()}><Icon name="save" /> {editing.id === null ? 'Save' : 'Save changes'}</button>
-          {#if editing.id !== null}<button onclick={() => save(true)}>Save as new</button>{/if}
+          <button class="btn primary" onclick={() => save()}><Icon name="save" /> {editing.id === null ? 'Save' : 'Save changes'}</button>
+          {#if editing.id !== null}<button class="btn" onclick={() => save(true)}>Save as new</button>{/if}
           {@render copyButtons(hex)}
           <span class="grow"></span>
-          <button onclick={() => (editing = null)}>Close</button>
+          <button class="btn" onclick={() => (editing = null)}>Close</button>
         </div>
       </div>
     </section>
   {/if}
 
-  <h3><span class="grow">Saved</span></h3>
+  <h3 class="heading"><span class="grow">Saved</span></h3>
   <div class="grid">
     {#each saved as s (s.id)}
-      <div class="item" class:sel={editing?.id === s.id}>
+      <div class="item surface" class:sel={editing?.id === s.id}>
         <button class="swatch" style:background={s.hex} title="Edit {s.name || s.hex}" aria-label="Edit {s.name || s.hex}" onclick={() => open(s.hex, s.id, s.name)}></button>
         <span class="name ellipsis" title={s.name}>{s.name || s.hex}</span>
         <div class="meta">
           {@render copyButtons(s.hex)}
-          <button class="small del" title="Delete" aria-label="Delete {s.name || s.hex}" onclick={() => del(s)}><Icon name="x" size={12} /></button>
+          <button class="icon-btn small danger del" title="Delete" aria-label="Delete {s.name || s.hex}" onclick={() => del(s)}><Icon name="x" /></button>
         </div>
       </div>
     {:else}
@@ -151,13 +151,13 @@
     {/each}
   </div>
 
-  <h3>
+  <h3 class="heading">
     <span class="grow">History</span>
-    {#if colors.length}<button class="clear" onclick={() => invoke('color_clear')}>Clear</button>{/if}
+    {#if colors.length}<button class="btn small quiet clear" onclick={() => invoke('color_clear')}>Clear</button>{/if}
   </h3>
   <div class="grid">
     {#each colors as c (c)}
-      <div class="item">
+      <div class="item surface">
         <button class="swatch" style:background={c} title="Edit {c}" aria-label="Edit {c}" onclick={() => open(c)}></button>
         <div class="meta">
           <span class="hex">{c}</span>
@@ -173,35 +173,31 @@
 <style>
   .page { height: 100%; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 4px; max-width: 720px; }
   .bar { display: flex; gap: 8px; }
-  .primary { display: flex; align-items: center; gap: 6px; background: var(--card-sel); padding: 6px 14px; border: 1px solid var(--border); }
-  .error { color: var(--red); font-size: 12px; padding: 4px 2px 0; }
-  h3 { display: flex; align-items: center; margin: 14px 0 6px; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+  .error { padding: 4px 2px 0; }
+  h3 { display: flex; align-items: center; margin: 16px 0 6px; }
   .grow { flex: 1; min-width: 0; }
-  .clear { font-size: 11px; letter-spacing: 0; text-transform: none; color: var(--muted); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
-  .item { background: var(--card); border-radius: 9px; padding: 6px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .clear { font-weight: 400; letter-spacing: 0; text-transform: none; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px; }
+  .item { padding: 6px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .item.sel { background: var(--card-sel); }
-  .swatch { height: 52px; border-radius: 6px; border: 1px solid var(--border); padding: 0; }
+  .swatch { height: 52px; border-radius: var(--r-sm); border: 1px solid var(--border); padding: 0; }
   .swatch:hover { outline: 2px solid var(--focus); outline-offset: 1px; }
-  .name { font-size: 12px; padding: 0 2px; }
+  .name { font-size: var(--fs-sm); padding: 0 2px; }
   .meta { display: flex; align-items: center; justify-content: space-between; padding: 0 2px; }
-  .hex { font: 12px 'Cascadia Mono', Consolas, monospace; }
-  .small { font-size: 11px; color: var(--muted); padding: 1px 5px; }
-  .small:hover { color: var(--text); }
-  .del { display: flex; margin-left: auto; }
-  .del:hover { color: var(--red); }
+  /* The copy buttons are tight in a 104 px tile. */
+  .meta .btn { padding: 0 4px; font-size: var(--fs-xs); }
+  .hex { font: var(--fs-sm) 'Cascadia Mono', Consolas, monospace; }
+  .del { margin-left: auto; }
   .empty { grid-column: 1 / -1; padding: 6px 2px; }
 
-  .editor { display: flex; gap: 14px; margin-top: 10px; padding: 12px; background: var(--card); border-radius: 9px; }
-  .preview { width: 120px; flex: none; border-radius: 8px; border: 1px solid var(--border); }
+  .editor { display: flex; gap: 16px; margin-top: 12px; padding: 12px; }
+  .preview { width: 120px; flex: none; border-radius: var(--r-md); border: 1px solid var(--border); }
   .fields { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-  .line { display: flex; align-items: center; gap: 10px; }
-  .line label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
-  .line input { flex: 1; min-width: 0; padding: 4px 8px; }
-  input.hex { flex: none; width: 90px; font: 12.5px 'Cascadia Mono', Consolas, monospace; }
-  .slider { display: grid; grid-template-columns: 14px 1fr 58px; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
-  .slider input[type='range'] { width: 100%; accent-color: var(--focus); padding: 0; border: 0; background: none; }
-  .slider input[type='number'] { padding: 2px 6px; }
+  .line { display: flex; align-items: center; gap: 12px; }
+  .line label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-sm); }
+  .line input { flex: 1; }
+  input.hex { flex: none; width: 90px; }
+  .slider { display: grid; grid-template-columns: 14px 1fr 58px; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-sm); }
+  .slider input[type='range'] { width: 100%; accent-color: var(--focus); }
   .actions { margin-top: 4px; gap: 6px; }
-  .actions button:not(.primary):not(.small) { background: var(--card-sel); padding: 5px 10px; }
 </style>

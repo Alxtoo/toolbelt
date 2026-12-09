@@ -18,7 +18,18 @@
   --red: #ef5a5a;
   --grey: #5a5f6a;
   --focus: #4c8dff;
-  --radius: 10px;
+  /* Scales (see "Primitives" below). Spacing is on a 4 px grid (2 for hairline gaps): 2 4 6 8 12 16 20 24. */
+  --r-xs: 4px; /* kbd, thumbnails */
+  --r-sm: 6px; /* buttons, chips, tabs, nav and menu items */
+  --r-md: 8px; /* inputs, list rows, menus, segmented controls */
+  --r-lg: 10px; /* cards and sections */
+  --fs-xs: 11px; /* meta, section headings */
+  --fs-sm: 12px; /* hints, small buttons, secondary text */
+  --fs-md: 13px; /* body */
+  --fs-lg: 15px; /* titles in cards, big values */
+  --fs-xl: 16px; /* page titles */
+  --h-sm: 24px; /* small buttons and inputs */
+  --h-md: 28px; /* buttons and inputs */
   --fast: 100ms;
   /* Subtle: faint green / violet corner tints over the page. */
   --tint: radial-gradient(60% 45% at 0% 0%, rgb(52 211 120 / 0.1), transparent 70%),
@@ -33,7 +44,7 @@
   --tip: #000c; /* media seek tooltip */
   color-scheme: dark;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  font-size: 13px;
+  font-size: var(--fs-md);
   color: var(--text);
 }
 /* Glass: the page lets the backdrop through; light translucent cards. Dark enough that body text stays AA over a white desktop. */
@@ -118,17 +129,84 @@
 /* Both windows are transparent: the shell / panel paints the page. */
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
 #app { height: 100%; }
+/* ---------- Primitives: every surface uses these (components keep only their layout). ----------
+   Buttons: a plain <button> is quiet (text or icon, no box, a background on hover); .btn is boxed (secondary),
+   .btn.primary the main action of its group, .btn.quiet a boxless one with the same metrics; .small = 24 px high.
+   .icon-btn: a square icon-only button (28 / 24 small). .danger turns red on hover. Disabled: faded, no hover. */
 button {
   font: inherit; color: inherit; background: none; border: 0; cursor: pointer;
-  border-radius: 6px; padding: 4px 6px; transition: background var(--fast);
+  border-radius: var(--r-sm); padding: 4px 6px; transition: background var(--fast), color var(--fast);
 }
-button:hover { background: var(--card-hover); }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-input, select {
+button:hover:where(:not(:disabled)) { background: var(--card-hover); }
+button:disabled { opacity: 0.4; cursor: default; }
+:is(button, input, select, textarea, summary, a):focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: var(--h-md); padding: 0 12px;
+  background: var(--card); border: 1px solid var(--border); color: var(--text); white-space: nowrap;
+}
+.btn.primary { background: var(--card-sel); font-weight: 600; }
+.btn.primary:hover:where(:not(:disabled)), .chip:hover:where(:not(:disabled)) { background: color-mix(in srgb, var(--card-sel), rgb(var(--ink)) 7%); }
+.btn.quiet { background: none; border-color: transparent; color: var(--muted); }
+.btn.quiet:hover:where(:not(:disabled)), .icon-btn:hover:where(:not(:disabled)) { color: var(--text); }
+.btn.small { height: var(--h-sm); padding: 0 8px; gap: 4px; font-size: var(--fs-sm); }
+.icon-btn { display: inline-grid; place-items: center; flex: none; width: var(--h-md); height: var(--h-md); padding: 0; color: var(--muted); }
+.icon-btn.small { width: var(--h-sm); height: var(--h-sm); }
+.danger:hover:where(:not(:disabled)) { color: var(--red); }
+/* Chips: small filled pills (presets, "+ card", suggestions). */
+.chip {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 22px; padding: 0 8px;
+  background: var(--card-sel); color: var(--text); font-size: var(--fs-sm); white-space: nowrap;
+}
+/* Text fields and selects: one height (28, .small 24), the focus colour on the border plus the keyboard ring. */
+:where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), select, textarea) {
   font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--border);
-  border-radius: 8px; padding: 6px 10px; outline: none;
+  border-radius: var(--r-md); height: var(--h-md); padding: 0 10px; outline: none; min-width: 0;
 }
-input:focus { border-color: var(--focus); }
+:where(textarea) { height: auto; padding: 6px 10px; }
+:where(input, select).small { height: var(--h-sm); padding: 0 8px; font-size: var(--fs-sm); }
+:where(input, select, textarea):focus { border-color: var(--focus); }
+:where(input, select, textarea)[aria-invalid='true'], :where(input).bad { border-color: var(--red); }
+/* On/off settings: a switch (a checkbox with role="switch"), its label in a .check row. One size everywhere. */
+.switch {
+  appearance: none; flex: none; position: relative; width: 30px; height: 18px; margin: 0; padding: 0; cursor: pointer;
+  border-radius: 9px; border: 1px solid var(--border); background: var(--card-sel); transition: background var(--fast);
+}
+.switch::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--muted); transition: translate var(--fast), background var(--fast);
+}
+.switch:checked { background: var(--green); border-color: transparent; }
+.switch:checked::after { translate: 12px 0; background: #fff; }
+.switch:disabled { opacity: 0.5; cursor: default; }
+.check { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text); cursor: pointer; }
+.check:has(input:disabled) { color: var(--muted); cursor: default; }
+/* Segmented control: radio labels in a bordered strip; the chosen one filled. */
+.seg { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--r-md); }
+.seg > label {
+  flex: 1; display: flex; align-items: center; justify-content: center; height: var(--h-sm); padding: 0 8px;
+  border-radius: var(--r-sm); color: var(--muted); cursor: pointer; transition: background var(--fast), color var(--fast);
+}
+.seg > label:hover, .seg > label.on { color: var(--text); }
+.seg > label.on { background: var(--card-sel); }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg > label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* Surfaces: a card / section / tile (translucent card colour, the bold hairline). */
+.surface { background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: var(--r-lg); }
+/* Menus and suggestion lists over content: always opaque. */
+.menu {
+  display: flex; flex-direction: column; margin: 0; padding: 4px; list-style: none;
+  background: var(--popup); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow);
+}
+.menu > :is(button, li) { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: var(--r-sm); text-align: left; cursor: pointer; }
+.menu > :is(button:focus-visible, li.on) { background: var(--card-sel); }
+/* Text: page title (h2), section heading (.heading, small caps), helper text (.hint), state colours. */
+h2 { margin: 0; font-size: var(--fs-xl); font-weight: 600; }
+.heading { margin: 0; font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.hint { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.error { margin: 0; color: var(--red); font-size: var(--fs-sm); }
+.ok { color: var(--green); }
+.err { color: var(--red); }
+kbd { font: var(--fs-xs) 'Cascadia Mono', Consolas, monospace; color: var(--muted); border: 1px solid var(--border); border-radius: var(--r-xs); padding: 0 4px; }
 .muted { color: var(--muted); }
 .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -215,6 +293,7 @@ input:focus { border-color: var(--focus); }
 :root[data-hidden] .shimmer { animation-play-state: paused; }
 
 @media (prefers-reduced-motion: reduce) {
+  .switch, .switch::after { transition: none; }
   .beam > span { animation: none; background: var(--beam-still); }
   .flap .fl { display: none; }
   .flap .hold { animation: none; }

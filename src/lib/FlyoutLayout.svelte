@@ -28,14 +28,14 @@
 <div class="checks" role="group" aria-label="Header buttons">
   {#each HEADER_BUTTONS.filter(([id]) => !(inFlyout && id === 'edit')) as [id, label, mod] (id)}
     <label class="check">
-      <input type="checkbox" checked={headerButton(s, id)} disabled={!moduleOn(mod)}
+      <input type="checkbox" role="switch" class="switch" checked={headerButton(s, id)} disabled={!moduleOn(mod)}
         onchange={(e) => set('flyout_buttons', { ...s.flyout_buttons, [id]: e.currentTarget.checked })} />
       <span>{label}</span>
     </label>
   {/each}
 </div>
 <span class="hint">Header buttons. A disabled module's button stays hidden.</span>
-<div class="modes" role="radiogroup" aria-label="Header icon size">
+<div class="seg" role="radiogroup" aria-label="Header icon size">
   {#each ICON_SIZES as [px, label] (px)}
     <label class:on={s.flyout_icon_size === px}>
       <input type="radio" name="flyout_icon_size{sfx}" value={px} checked={s.flyout_icon_size === px} onchange={() => set('flyout_icon_size', px)} />
@@ -45,7 +45,7 @@
 </div>
 <span class="hint">Header icon size.</span>
 <label class="check">
-  <input type="checkbox" checked={s.flyout_media} disabled={!moduleOn('media')} onchange={(e) => set('flyout_media', e.currentTarget.checked)} />
+  <input type="checkbox" role="switch" class="switch" checked={s.flyout_media} disabled={!moduleOn('media')} onchange={(e) => set('flyout_media', e.currentTarget.checked)} />
   <span>Now playing card</span>
 </label>
 <span class="hint">Off: hover the island at the top for the track and its controls.</span>
@@ -60,15 +60,15 @@
 <span class="hint">Island background: {styleName}.{s.island_style === 'cover' || s.island_style === 'blur' ? ' Without a cover: Night.' : ''}</span>
 <div class="checks">
   <label class="check">
-    <input type="checkbox" checked={s.island_stars} onchange={(e) => set('island_stars', e.currentTarget.checked)} />
+    <input type="checkbox" role="switch" class="switch" checked={s.island_stars} onchange={(e) => set('island_stars', e.currentTarget.checked)} />
     <span>Stars</span>
   </label>
   <label class="check">
-    <input type="checkbox" checked={s.island_motion} onchange={(e) => set('island_motion', e.currentTarget.checked)} />
+    <input type="checkbox" role="switch" class="switch" checked={s.island_motion} onchange={(e) => set('island_motion', e.currentTarget.checked)} />
     <span>Motion</span>
   </label>
 </div>
-<div class="modes" role="radiogroup" aria-label="Island glow">
+<div class="seg" role="radiogroup" aria-label="Island glow">
   {#each GLOWS as [id, label] (id)}
     <label class:on={s.island_glow === id}>
       <input type="radio" name="island_glow{sfx}" value={id} checked={s.island_glow === id} onchange={() => set('island_glow', id)} />
@@ -80,20 +80,9 @@
 
 <style>
   .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
-  .check { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .check > span { color: var(--text); font-size: 13px; }
-  .check:has(input:disabled) > span { color: var(--muted); }
-  .hint { margin: 0; color: var(--muted); font-size: 12px; }
-  /* A segmented control (= Settings' color mode). */
-  .modes { display: flex; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: 8px; }
-  .modes label { flex: 1; display: flex; justify-content: center; padding: 4px 0; border-radius: 6px; color: var(--muted); cursor: pointer; }
-  .modes label:hover { color: var(--text); }
-  .modes label.on { background: var(--card-sel); color: var(--text); }
-  .modes input { position: absolute; opacity: 0; pointer-events: none; }
-  .modes label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
   /* Island backgrounds: small round swatches, the selected one ringed. */
   .styles { display: flex; flex-wrap: wrap; gap: 8px; }
-  .swatch { position: relative; display: grid; padding: 2px; border-radius: 50%; cursor: pointer; box-shadow: 0 0 0 1.5px transparent; transition: box-shadow 120ms ease-out; }
+  .swatch { position: relative; display: grid; padding: 2px; border-radius: 50%; cursor: pointer; box-shadow: 0 0 0 1.5px transparent; transition: box-shadow var(--fast) ease-out; }
   .swatch > span { width: 26px; height: 26px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 1px 3px rgb(0 0 0 / 0.25); }
   .swatch:hover { box-shadow: 0 0 0 1.5px var(--border); }
   .swatch.on { box-shadow: 0 0 0 2px var(--text); }

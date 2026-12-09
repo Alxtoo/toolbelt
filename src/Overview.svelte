@@ -92,8 +92,8 @@
   {#if id === 'tools'}
     <div class="tools">
       {#if on('awake')}<AwakeToggle label />{/if}
-      {#if on('ocr')}<button onclick={() => invoke('ocr_start')}><Icon name="scan-text" /> Copy text from screen</button>{/if}
-      {#if on('colors')}<button onclick={() => invoke('color_start')}><Icon name="pipette" /> Pick a color</button>{/if}
+      {#if on('ocr')}<button class="btn" onclick={() => invoke('ocr_start')}><Icon name="scan-text" /> Copy text from screen</button>{/if}
+      {#if on('colors')}<button class="btn" onclick={() => invoke('color_start')}><Icon name="pipette" /> Pick a color</button>{/if}
     </div>
   {:else if id === 'media'}<MediaCard big />
   {:else if id === 'mail'}<MailCard big />
@@ -107,17 +107,17 @@
 <div class="grid" class:editing={!!draft} bind:this={grid}>
   <div class="bar">
     {#if draft}
-      <span class="muted hint">Drag cards to reorder.</span>
+      <span class="hint">Drag cards to reorder.</span>
       {#each hidden as it (it.id)}
-        <button class="chip" title="Show {PIECES[it.id].name}" onclick={() => set(it.id, { shown: true })}><Icon name="plus" size={12} /> {PIECES[it.id].name}</button>
+        <button class="chip add" title="Show {PIECES[it.id].name}" onclick={() => set(it.id, { shown: true })}><Icon name="plus" /> {PIECES[it.id].name}</button>
       {/each}
       <span class="spacer"></span>
-      {#if error}<span class="err">{error}</span>{/if}
-      <button class="act" onclick={() => (draft = null)}>Cancel</button>
-      <button class="act primary" disabled={saving} onclick={done}><Icon name="check" /> Done</button>
+      {#if error}<span class="error">{error}</span>{/if}
+      <button class="btn small" onclick={() => (draft = null)}>Cancel</button>
+      <button class="btn small primary" disabled={saving} onclick={done}><Icon name="check" /> Done</button>
     {:else}
       <span class="spacer"></span>
-      <button class="act quiet" onclick={edit}><Icon name="customize" /> Edit layout</button>
+      <button class="btn small quiet" onclick={edit}><Icon name="customize" /> Edit layout</button>
     {/if}
   </div>
   {#each cards as it (it.id)}
@@ -127,10 +127,10 @@
       <div class="content" inert={!!draft}>{@render piece(it.id)}</div>
       {#if draft}
         <div class="edit">
-          <button class="grip" title="Drag to move (or arrow keys)" aria-label="Move {PIECES[it.id].name}" onkeydown={(e) => onkey(e, it.id)}><Icon name="grip" /></button>
-          <button title={it.width === 'full' ? 'Half width' : 'Full width'} aria-label="{PIECES[it.id].name}: {it.width === 'full' ? 'half' : 'full'} width"
+          <button class="icon-btn small grip" title="Drag to move (or arrow keys)" aria-label="Move {PIECES[it.id].name}" onkeydown={(e) => onkey(e, it.id)}><Icon name="grip" /></button>
+          <button class="icon-btn small" title={it.width === 'full' ? 'Half width' : 'Full width'} aria-label="{PIECES[it.id].name}: {it.width === 'full' ? 'half' : 'full'} width"
             onclick={() => set(it.id, { width: it.width === 'full' ? 'half' : 'full' })}><Icon name={it.width === 'full' ? 'half' : 'full'} /></button>
-          <button title="Hide" aria-label="Hide {PIECES[it.id].name}" onclick={() => set(it.id, { shown: false })}><Icon name="hide" /></button>
+          <button class="icon-btn small" title="Hide" aria-label="Hide {PIECES[it.id].name}" onclick={() => set(it.id, { shown: false })}><Icon name="hide" /></button>
         </div>
       {/if}
     </div>
@@ -144,25 +144,22 @@
     position: relative; /* the slots' offset parent (drag positions) */
     height: 100%;
     overflow-y: auto;
-    padding: 6px 14px 14px;
+    padding: 8px 16px 16px;
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     align-content: start;
-    gap: 10px;
+    gap: 12px;
   }
-  .bar { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 26px; }
+  .bar { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: var(--h-md); }
   .spacer { flex: 1; }
-  .hint { font-size: 12px; margin-right: 4px; }
-  .act { display: flex; align-items: center; gap: 5px; padding: 3px 9px; font-size: 12px; color: var(--muted); }
-  .act:hover { color: var(--text); }
-  .act.primary { background: var(--card-sel); color: var(--text); border: 1px solid var(--border); }
-  .chip { display: flex; align-items: center; gap: 4px; padding: 2px 8px; font-size: 12px; background: var(--card); border: 1px dashed var(--border); color: var(--muted); }
-  .chip:hover { color: var(--text); }
-  .err { color: var(--red); font-size: 12px; }
-  .empty { grid-column: 1 / -1; padding: 30px; text-align: center; }
+  .hint { margin-right: 4px; }
+  /* "+ name": a hidden card to bring back. */
+  .chip.add { background: none; border: 1px dashed var(--border); color: var(--muted); }
+  .chip.add:hover { background: var(--card-hover); color: var(--text); }
+  .empty { grid-column: 1 / -1; padding: 32px; text-align: center; }
 
   /* minmax(0, 1fr): an implicit `auto` track would grow to a long no-wrap title and push the card off-screen. */
-  .slot { position: relative; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: 9px; }
+  .slot { position: relative; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: var(--r-lg); }
   .slot.full { grid-column: 1 / -1; }
   .content { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
   .editing .slot { cursor: grab; touch-action: none; outline: 1px dashed rgb(var(--ink) / 0.2); outline-offset: 2px; }
@@ -171,13 +168,9 @@
   .slot.dragging .content { opacity: 0.5; }
   .edit {
     position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; padding: 2px;
-    background: var(--popup); border: 1px solid var(--border); border-radius: 8px;
+    background: var(--popup); border: 1px solid var(--border); border-radius: var(--r-md);
   }
-  .edit button { display: grid; place-items: center; width: 24px; height: 22px; padding: 0; color: var(--muted); }
-  .edit button:hover { color: var(--text); }
   .grip { cursor: grab; }
 
   .tools { display: flex; flex-wrap: wrap; gap: 8px; }
-  .tools button { display: flex; align-items: center; gap: 6px; padding: 5px 10px; background: var(--card); color: var(--muted); }
-  .tools button:hover { color: var(--text); }
 </style>

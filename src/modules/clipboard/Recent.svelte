@@ -31,8 +31,8 @@
   }
 </script>
 
-<div class="card">
-  <h3>Recent clips</h3>
+<div class="card surface">
+  <h3 class="heading">Recent clips</h3>
   {#each clips as c (c.id)}
     <button class="item" title="Click to copy" onclick={() => copy(c)}>
       <span class="glyph"><Icon name={c.kind} /></span>
@@ -45,21 +45,12 @@
 </div>
 
 <style>
-  .card {
-    min-width: 0;
-    padding: 10px 12px 12px;
-    background: var(--card);
-    box-shadow: inset 0 0 0 1px var(--edge);
-    border-radius: 9px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  h3 { margin: 0 0 4px; font-size: 10.5px; font-weight: 400; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-  .item { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--card-sel); border-radius: 7px; text-align: left; min-width: 0; }
-  .item:hover { filter: brightness(1.2); }
+  .card { min-width: 0; padding: 12px; display: flex; flex-direction: column; gap: 4px; }
+  h3 { margin: 0 0 4px; }
+  .item { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--card-sel); border-radius: var(--r-md); text-align: left; min-width: 0; }
+  .item:hover { background: color-mix(in srgb, var(--card-sel), rgb(var(--ink)) 7%); }
   .glyph { color: var(--muted); display: flex; }
   .text { flex: 1; min-width: 0; }
-  .meta { color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .meta { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
   .none { padding: 2px 0 4px; }
 </style>

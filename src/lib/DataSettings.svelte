@@ -38,24 +38,24 @@
 </script>
 
 <section class="data">
-  <h3>Data</h3>
+  <h3 class="heading">Data</h3>
   {#if info}
-    <div class="state" class:err={info.backup === 'failed'}>
+    <div class="hint" class:err={info.backup === 'failed'}>
       {#if info.backup === 'failed'}Automatic backup failed at this start{info.backup_error ? `: ${info.backup_error}` : ''}. See the log.
       {:else}{info.backups} automatic backup{info.backups === 1 ? '' : 's'}{info.newest ? ` · newest ${info.newest}` : ''}{/if}
     </div>
   {/if}
   <label class="check">
-    <input type="checkbox" bind:checked={withClips} />
+    <input type="checkbox" role="switch" class="switch" bind:checked={withClips} />
     <span>Include clipboard history</span>
   </label>
   <p class="hint">Exports the database, settings, images, every note and the scratchpad as Markdown, saved colors and converter history. Passwords are never exported.{withClips ? ' Clipboard history is written decrypted, in plain text: keep the export somewhere safe.' : ''}</p>
   <div class="row">
-    <button type="button" class="primary" disabled={busy} onclick={exportData}><Icon name="download" /> <span class:shimmer={busy}>{busy ? 'Exporting…' : 'Export my data…'}</span></button>
-    <button type="button" onclick={() => open('backups')}><Icon name="folder" /> Open backups folder</button>
-    <button type="button" onclick={() => open('logs')}><Icon name="folder" /> Open log folder</button>
+    <button type="button" class="btn primary" disabled={busy} onclick={exportData}><Icon name="download" /> <span class:shimmer={busy}>{busy ? 'Exporting…' : 'Export my data…'}</span></button>
+    <button type="button" class="btn" onclick={() => open('backups')}><Icon name="folder" /> Open backups folder</button>
+    <button type="button" class="btn" onclick={() => open('logs')}><Icon name="folder" /> Open log folder</button>
   </div>
-  {#if msg}<div class="state" class:ok={msg.ok} class:err={!msg.ok}>{msg.text}</div>{/if}
+  {#if msg}<div class="hint" class:ok={msg.ok} class:err={!msg.ok}>{msg.text}</div>{/if}
   <details>
     <summary>How to restore a backup</summary>
     <ol>
@@ -69,17 +69,11 @@
 
 <style>
   .data { max-width: 520px; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
-  h3 { margin: 8px 0 0; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-  .check { display: flex; align-items: center; gap: 8px; }
-  .check > span { color: var(--text); font-size: 13px; }
+  h3 { margin-top: 8px; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-  .row button { display: flex; align-items: center; gap: 6px; }
-  .primary { background: var(--card-sel); padding: 6px 16px; border: 1px solid var(--border); }
-  .hint, .state { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-  details { font-size: 12px; color: var(--muted); }
-  summary { cursor: pointer; color: var(--text); font-size: 13px; }
+  .hint { overflow-wrap: anywhere; }
+  details { font-size: var(--fs-sm); color: var(--muted); }
+  summary { cursor: pointer; color: var(--text); font-size: var(--fs-md); }
   ol { margin: 8px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
-  code { font-size: 11px; }
-  .ok { color: var(--green); }
-  .err { color: var(--red); }
+  code { font-size: var(--fs-xs); }
 </style>

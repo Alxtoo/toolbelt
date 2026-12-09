@@ -64,7 +64,7 @@
   }
   .seek:hover input::-webkit-slider-thumb, input:focus-visible::-webkit-slider-thumb { opacity: 1; }
   .tip {
-    position: absolute; bottom: 14px; transform: translateX(-50%); padding: 1px 6px; border-radius: 5px; pointer-events: none;
-    background: var(--tip); color: var(--text); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap;
+    position: absolute; bottom: 14px; transform: translateX(-50%); padding: 1px 6px; border-radius: var(--r-xs); pointer-events: none;
+    background: var(--tip); color: var(--text); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap;
   }
 </style>

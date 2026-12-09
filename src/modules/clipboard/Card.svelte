@@ -111,7 +111,7 @@
         <span class="meta muted">{kindLabel[c.kind]} · {relTime(c.created_at, now)}</span>
       </span>
       {#if c.pinned}<span class="pin" title="Pinned"><Icon name="pin" /></span>{/if}
-      <button class="del" title="Delete" aria-label="Delete" onclick={(e) => (e.stopPropagation(), del(c))}><Icon name="x" /></button>
+      <button class="icon-btn small danger del" title="Delete" aria-label="Delete" onclick={(e) => (e.stopPropagation(), del(c))}><Icon name="x" /></button>
     </div>
   {:else}
     {#if !conv}<div class="empty muted">{query ? 'No matches' : 'Copy something to start'}</div>{/if}
@@ -121,16 +121,8 @@
 <style>
   .list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 4px; }
   .item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 7px 8px 7px 10px;
-    background: var(--card);
-    box-shadow: inset 0 0 0 1px var(--edge);
-    border-radius: 8px;
-    cursor: default;
-    transition: background var(--fast);
-    flex-shrink: 0;
+    display: flex; align-items: center; gap: 12px; flex-shrink: 0; padding: 6px 8px 6px 12px;
+    background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: var(--r-md); cursor: default; transition: background var(--fast);
   }
   /* Selection is the background only; the green glyph marks the conversion result (state), never the selected row. */
   .conv .glyph { color: var(--green); }
@@ -140,10 +132,9 @@
   .glyph { color: var(--muted); display: flex; }
   .body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .text { line-height: 1.35; }
-  .meta { font-size: 11px; }
+  .meta { font-size: var(--fs-xs); }
   .pin { color: var(--amber); display: flex; }
-  .del { color: var(--muted); opacity: 0; padding: 3px; display: flex; }
-  .item:hover .del, .item.sel .del { opacity: 1; }
-  .del:hover { color: var(--red); }
+  .del { opacity: 0; }
+  .item:hover .del, .item.sel .del, .del:focus-visible { opacity: 1; }
   .empty { padding: 24px; text-align: center; }
 </style>

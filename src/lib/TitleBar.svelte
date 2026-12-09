@@ -33,8 +33,8 @@
 <style>
   header { height: 32px; flex: none; display: flex; align-items: center; gap: 8px; padding-left: 12px; user-select: none; }
   .logo { display: flex; color: var(--text); }
-  .name { font-size: 12px; }
-  .page { font-size: 12px; color: var(--muted); }
+  .name { font-size: var(--fs-sm); }
+  .page { font-size: var(--fs-sm); color: var(--muted); }
   .page::before { content: '/'; margin-right: 8px; opacity: 0.5; }
   .spacer { flex: 1; }
   .cap {

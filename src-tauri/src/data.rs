@@ -383,8 +383,9 @@ fn frontend_kind(kind: &str) -> &'static str {
     JS_ERRORS.into_iter().find(|&k| k == kind).unwrap_or("Error")
 }
 
-/// This app's own Vite chunks (`assets/<name>-<hash>.js`: the entry and the dynamic imports in src/).
-const CHUNKS: [&str; 5] = ["index", "editor", "markdown", "export", "DataSettings"];
+/// This app's own Vite chunks (`assets/<name>-<hash>.js`: the entry, the dynamic imports in src/, and the shared chunks
+/// Rollup names after one of their modules; `chunks_match_the_build` catches a new or renamed one).
+const CHUNKS: [&str; 10] = ["index", "Flyout", "Main", "history", "editor", "markdown", "markdown-it", "purify.es", "export", "DataSettings"];
 
 /// R2-06: `<chunk>.js:<line>:<col>` for one of `CHUNKS` (hash dropped), else "unknown". No asset lookup: Tauri's resolver
 /// falls back to index.html, so it would accept any name; the logged name always comes from `CHUNKS`.
@@ -572,6 +573,8 @@ mod tests {
         assert_eq!(frontend_at("assets/index-DfHyxMgq.js:12:345"), "index.js:12:345");
         assert_eq!(frontend_at("assets/editor-Cy-Z_O1A.js:1:2"), "editor.js:1:2", "hash dropped, even with - or _");
         assert_eq!(frontend_at("assets/DataSettings-BAx3k9Lm.js:7:8"), "DataSettings.js:7:8");
+        assert_eq!(frontend_at("assets/markdown-it-7eq5W7o-.js:1:2"), "markdown-it.js:1:2", "the longest chunk name wins");
+        assert_eq!(frontend_at("assets/purify.es-Ju2d-MJq.js:3:4"), "purify.es.js:3:4");
         // R2-06: any other name is "unknown", even one the asset resolver would answer (it falls back to index.html).
         for bad in ["assets/Hunter2-abcdefgh.js:1:2", "assets/index-DfHyxMgq.js:12", "assets/index-DfHyxMgq.js:x:1", "my secret note", "", "?:1:1",
                     "assets/index-DfHyxMgq.js:1:12345678", r"C:\Users\x\assets/index-DfHyxMgq.js:1:2", "assets/../index-DfHyxMgq.js:1:2",

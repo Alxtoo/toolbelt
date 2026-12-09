@@ -15,7 +15,7 @@
   });
 </script>
 
-<button class="awake" class:on class:label title={on ? 'Keeping awake: click to allow sleep' : 'Keep awake'} aria-label="Keep awake"
+<button class="awake" class:on class:btn={label} title={on ? 'Keeping awake: click to allow sleep' : 'Keep awake'} aria-label="Keep awake"
   aria-pressed={on} onclick={() => invoke('awake_set', { on: !on })}>
   <Icon name="coffee" {size} />{#if label}<span>{on ? 'Keeping awake' : 'Keep awake'}</span>{/if}
 </button>
@@ -23,7 +23,4 @@
 <style>
   .awake { display: flex; align-items: center; gap: 6px; }
   .awake.on { color: var(--amber); }
-  .label { padding: 5px 10px; background: var(--card); color: var(--muted); }
-  .label:hover { color: var(--text); }
-  .label.on { color: var(--amber); }
 </style>

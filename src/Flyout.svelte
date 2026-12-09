@@ -150,13 +150,13 @@
   </Island>
   {#if editing && settings}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keydown only keeps keys from the clip list) -->
-    <section class="sheet" aria-label="Edit flyout" onkeydown={sheetKeys} use:focusFirst>
+    <section class="sheet surface" aria-label="Edit flyout" onkeydown={sheetKeys} use:focusFirst>
       <div class="sheet-head">
         <b>Edit flyout</b>
-        <button class="done" onclick={closeEdit}>Done</button>
+        <button class="btn small primary" onclick={closeEdit}>Done</button>
       </div>
       <FlyoutLayout s={settings} set={setLayout} inFlyout />
-      {#if layoutErr}<p class="err" role="alert">{layoutErr}</p>{/if}
+      {#if layoutErr}<p class="error" role="alert">{layoutErr}</p>{/if}
     </section>
   {/if}
   {#if mediaCard}<MediaCard />{/if}
@@ -172,7 +172,7 @@
     {#if chips.length}
       <div class="chips" role="group" aria-label="Conversion suggestions (Tab inserts the first)">
         {#each chips as it, i (it.kind + it.insert)}
-          <button tabindex="-1" title={it.detail ? `${it.label} · ${it.detail}` : it.label} onmousedown={(e) => e.preventDefault()} onclick={() => accept(i)}>
+          <button class="chip" tabindex="-1" title={it.detail ? `${it.label} · ${it.detail}` : it.label} onmousedown={(e) => e.preventDefault()} onclick={() => accept(i)}>
             <span class="ellipsis">{it.label}</span>{#if i === 0}<kbd>Tab</kbd>{/if}
           </button>
         {/each}
@@ -197,28 +197,18 @@
     from { opacity: 0; transform: translateY(6px); }
   }
   .on { color: var(--text); background: var(--card-sel); }
-  .sheet {
-    flex-shrink: 0; display: flex; flex-direction: column; gap: 8px; margin: 0 8px 6px; padding: 10px 12px 12px;
-    background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: 9px; animation: sheet 160ms ease-out;
-  }
+  .sheet { flex-shrink: 0; display: flex; flex-direction: column; gap: 8px; margin: 0 8px 6px; padding: 12px; animation: sheet 160ms ease-out; }
   @keyframes sheet {
     from { opacity: 0; transform: translateY(-4px); }
   }
   .sheet-head { display: flex; align-items: center; justify-content: space-between; }
   .sheet-head b { font-weight: 600; }
-  .done { padding: 3px 12px; background: var(--card-sel); }
-  .err { margin: 0; color: var(--red); font-size: 12px; }
   .tiles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0 8px 6px; flex-shrink: 0; }
-  .search { margin: 2px 8px 6px; padding: 5px 10px; background: var(--bg); flex-shrink: 0; }
+  .search { margin: 2px 8px 6px; background: var(--bg); flex-shrink: 0; }
   /* Focused at every open, so no focus ring: a faint inner edge instead (keyboard focus never leaves it unmarked). */
   .search:focus, .search:focus-visible { outline: none; border-color: var(--border); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.1); }
   .chips { display: flex; gap: 4px; margin: -2px 8px 6px; flex-shrink: 0; overflow: hidden; }
-  .chips button {
-    display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 8px; font-size: 12px; white-space: pre;
-    background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); color: var(--text);
-  }
-  .chips button:hover { background: var(--card-hover); }
-  kbd { font: 10px inherit; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 3px; }
+  .chips button { gap: 6px; white-space: pre; }
   /* On open, the first clip rows slide in: ≤ 200 ms in all. */
   .opening :global(.list > :nth-child(-n + 6)) { animation: slide 120ms ease-out both; }
   .opening :global(.list > :nth-child(2)) { animation-delay: 15ms; }

@@ -4,8 +4,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { applyLook, enabled, type Settings } from './lib/types';
 import './app.css';
-import Flyout from './Flyout.svelte';
-import Main from './Main.svelte';
 import { needsRenderer } from './modules/scratch/syntax';
 
 // LG-1: uncaught errors and unhandled rejections go to the log as their type and script location only, never the
@@ -52,4 +50,5 @@ win.listen<boolean>('window-visible', (e) => hidden(!e.payload));
 Promise.all([win.isVisible(), win.isMinimized()]).then(([v, m]) => hidden(!v || m));
 // HTML5 drops reach the page (dragDropEnabled off, for scratchpad images): a file dropped elsewhere must not navigate the app away.
 for (const t of ['dragover', 'drop']) window.addEventListener(t, (e) => e.preventDefault());
-export default mount(isFlyout ? Flyout : Main, { target: document.getElementById('app')! });
+// Each window loads only its own UI (and CSS): the flyout never parses Settings, Overview or the module pages.
+(isFlyout ? import('./Flyout.svelte') : import('./Main.svelte')).then((m) => mount(m.default, { target: document.getElementById('app')! }));
