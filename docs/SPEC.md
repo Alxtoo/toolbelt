@@ -241,7 +241,7 @@ that changes nothing is not broadcast. Every session has its own event handlers;
   parses 166 KB of JS and 37 KB of CSS instead of the whole app's 368 / 66 KB (the main window 345 / 39 KB); heavy editors
   stay in their own lazy chunks.
 - **NF-2** No telemetry. Network only to the configured mail server (M3), to the allowed HTTPS GitHub release hosts for update checks/downloads (UP-1, can be turned off) and to api.github.com for the About page's changelog (AB-1). OCR and the converter run locally.
-- **NF-3** (v0.6, test-only) Isolated test instance: with `TOOLBELT_DATA_DIR` set (non-empty), that folder replaces `%APPDATA%\Toolbelt` (config, database, scratchpad images) and holds the WebView2 profile (`webview2\`). The instance leaves the real install alone: no single-instance hand-off (it runs beside a running Toolbelt), no global hotkeys (registration reports success), autostart neither read nor written, no update checks and no changelog fetch (no network), no clipboard capture, Windows media sessions never read, and the mail module forced off with Credential Manager never opened (account save/forget refused). Media shows the sessions listed in `<TOOLBELT_DATA_DIR>\fake-media.json` (a JSON array of now-playing objects, current first), only in this mode; the volume (MD-5) is an in-memory fake, real audio levels are never read or set. `pnpm e2e` builds with `TOOLBELT_REQUIRE_ISOLATION=1`, which makes that exe refuse to start without `TOOLBELT_DATA_DIR`, or when it resolves (canonicalized, junctions and links followed, case-insensitive) to or inside the real `%APPDATA%\Toolbelt` or `%LOCALAPPDATA%\dev.toolbelt.app` (taken from the environment and from the profile folder), or when anything inside it (a reused
+- **NF-3** (v0.6, test-only) Isolated test instance: with `TOOLBELT_DATA_DIR` set (non-empty), that folder replaces `%APPDATA%\Toolbelt` (config, database, scratchpad images) and holds the WebView2 profile (`webview2\`). The instance leaves the real install alone: no single-instance hand-off (it runs beside a running Toolbelt), no global hotkeys (registration reports success), autostart neither read nor written, no update checks and no changelog fetch (no network), no clipboard capture, Windows media sessions never read, and the mail module forced off with Credential Manager never opened (account save/forget refused). Media shows the sessions listed in `<TOOLBELT_DATA_DIR>\fake-media.json` (a JSON array of now-playing objects, current first), only in this mode; the volume (MD-5) is an in-memory fake for a fake YTM Revamped session, no control pipe is ever opened. `pnpm e2e` builds with `TOOLBELT_REQUIRE_ISOLATION=1`, which makes that exe refuse to start without `TOOLBELT_DATA_DIR`, or when it resolves (canonicalized, junctions and links followed, case-insensitive) to or inside the real `%APPDATA%\Toolbelt` or `%LOCALAPPDATA%\dev.toolbelt.app` (taken from the environment and from the profile folder), or when anything inside it (a reused
 folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symbolic link or other reparse point. (ISO-01) Only such a build honours `TOOLBELT_DATA_DIR`; a normal (release) build ignores it completely. Not a user feature.
 
 ### Updates & utilities (v0.2, 2026-12-06)
@@ -356,7 +356,7 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   **Content:** a track: cover 56 px (or the bars), title (marquee while it overflows), artist · app, progress (MD-3/MD-4
   `Progress`), then previous / play-pause / next centred (the play-pause a white disc; the current-session commands
   `media_prev` / `media_play_pause` / `media_next`, disabled per `can_prev` / `can_play_pause` / `can_next`) with a speaker
-  button at the row's right (MD-5); a timer: its
+  button at the row's right (MD-5: YTM Revamped only, when it answers); a timer: its
   icon in a glass tile, name, split-flap countdown, cancel; a fired alarm: name, Done, Dismiss; a code: sender, the code (not
   selectable: copy through the button keeps it out of Win+V), copy, the expiry bar. When something plays and the island holds
   something else, a compact media row (glyph, title, previous / play-pause / next) sits under it. A click on the pill or the
@@ -394,28 +394,62 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   below, `volume-x` muted or 0) at the right of previous / play-pause / next. Clicking it pops a slider pill over that row
   (the controls fade under it; it pops out of the speaker with the island's ζ 0.5 spring, a plain appearance under reduced
   motion, nothing in a hidden window): its own speaker icon toggles mute, an `<input type=range>` 0–100 (keyboard focus
-  goes to it; arrows ±5, Home / End) sets the level live while dragging, and the app name and percentage show subtly at
+  goes to it; arrows ±5, Home / End) sets the level live while dragging, and the player name and percentage show subtly at
   its right. The wheel over the speaker (which also opens the pop-up) or the pop-up: ±5. Moving the level above 0
   unmutes (as Windows' own slider does). Calls go through `lib/latest.ts`: at most one every 50 ms (≤ 20/s), one at a
   time, the last value always sent (tested). It closes 3 s after the last interaction (not while the pointer is held),
-  on Esc (focus back on the speaker; the key doesn't reach the flyout), or when the bubble closes. Which volume: the
-  **playing app's own** (Windows Core Audio per-app volume: every active render device's `IAudioSessionManager2` session
-  list, `IAudioSessionControl2::GetProcessId` -> the process image path -> `ISimpleAudioVolume`, all matching sessions set
-  together) for the **current** SMTC session's source app (`SourceAppUserModelId`): Win32 ids compare with the exe name
-  without `.exe` ("Spotify.exe", "Chrome", "MSEdge"; a path's last part), packaged ids (`Name_PublisherId!App`) match an
-  exe inside a `Name_…_PublisherId` folder (WindowsApps), Firefox-family hashed ids match a Firefox-family exe, an id ending in ".<process id>" (seen: YTM Revamped,
-  `YtmRevamped.Gpui.<pid>`) matches that process. No matching
-  session (or no media session): the **system** master volume (`IAudioEndpointVolume`, default render endpoint). The
-  speaker's tooltip and the pop-up say which ("Spotify" vs "System"). Commands `media_volume_get` ->
-  `{ level: 0..=100, muted, target: "app" | "system", app_name }` and `media_volume_set { level?: 0..=100 (above refused),
-  muted? }` (returns the same), always on the current session's app: the webview never names a process. COM
-  (multithreaded) is initialized per call on a blocking-pool thread, never the main thread; failures are errors, not
-  panics. In the isolated test instance (NF-3) real audio is never touched: an in-memory volume (60 %, the fake current
-  session's app, else "System").
+  on Esc (focus back on the speaker; the key doesn't reach the flyout), or when the bubble closes. Which volume: **only YTM Revamped's**
+  (the user's own music client, `ytm-revamped-gpui.exe`), through its control pipe (see "YTM Revamped control pipe"
+  below); Windows' mixer and the system volume are never read or set. The speaker shows only when the **current** SMTC
+  session is YTM Revamped (`SourceAppUserModelId` `YtmRevamped.Gpui.<pid>`) **and** the client answered: any other player,
+  an older client without the pipe, or any failure means no speaker. It is re-read when the bubble opens (and in the
+  warm-up's unseen open, a read only) and when the session or track changes, so a client update lights it up with no
+  Toolbelt release. The pop-up names "YTM Revamped". Commands `media_volume_get` -> `{ level: 0..=100, muted }` or
+  `null` (unavailable) and `media_volume_set { level?: 0..=100 (above refused), muted? }` -> the new state, an error when
+  unavailable or when the client replies with an error; always the current session's player: the webview never names a
+  process or a pipe. Failures are errors or `null`, not panics. In the isolated test instance (NF-3) no pipe is opened:
+  an in-memory volume (60 %) when the fake current session's id is a YTM Revamped one, else `null`.
 - **MD-4** (v0.5) The media progress bar is calm: neutral white (45 % alpha) on a faint track, 2 px, no glow; on hover it grows to
   4 px, brightens and shows the handle, so seeking stays discoverable. Seeking itself is unchanged (MD-3).
 - **UI-2** (v0.3) `src/lib/Splitter.svelte`: a draggable column divider (pointer drag, ←/→ keys, double-click resets), width clamped to the page's min/max and persisted per splitter (localStorage). Used by the Clipboard page (collections | list | preview) and the Scratchpad page (notes | editor).
 - Flyout placement (2026-12-06): sized in logical px (380×560) for the monitor it opens on, bottom-right of that monitor's work area (12 px margin, clamped). It opens on the monitor under the cursor: the tray's for a tray click, where you work for the hotkey. Re-applied on DPI changes.
+
+### YTM Revamped control pipe (v0.7)
+
+A small local channel from Toolbelt (client) to the user's music client YTM Revamped (server), written so the client's
+author can implement the server from this section alone. Toolbelt implements the client side now; until the server
+exists, Toolbelt simply shows no volume control (MD-5).
+
+- **Who:** only the process named by the current SMTC session. YTM Revamped's `SourceAppUserModelId` is
+  `YtmRevamped.Gpui.<pid>` (prefix case-insensitive, `<pid>` decimal digits, its own process id). Toolbelt talks to no
+  other player and opens no pipe for any other id.
+- **Transport:** named pipe `\\.\pipe\ytm-revamped-control-<pid>`, byte mode, UTF-8 JSON. One request line -> one reply
+  line, each a single JSON object terminated by `\n` (no `\n` inside). Toolbelt opens a fresh connection per request and
+  closes it after the reply; connect + request + reply must complete within **300 ms**, and a reply longer than **4 KB**
+  is refused. Any failure (no pipe, busy past the deadline, timeout, closed early, bad JSON, unknown `v`, a field missing
+  or out of range) means "not available": no control is shown, nothing is retried in a loop.
+- **Version:** every message carries `"v": 1`. A reply with another `v` is not available; a server receiving an unknown
+  `v` or `op` replies with an error. New fields may be added to replies and must be ignored by Toolbelt; new operations
+  get new `op` names.
+- **Operations (v1):**
+  - `{"v":1,"op":"get"}` -> `{"v":1,"volume":<integer 0..100>,"muted":<bool>}`.
+  - `{"v":1,"op":"set","volume":<integer 0..100>,"muted":<bool>}`, either field optional (at least one sent) ->
+    the same shape as `get`, reflecting the state after the change. Setting a level above 0 doesn't unmute by itself
+    (Toolbelt sends `"muted":false` with it when it wants that).
+  - Errors: `{"v":1,"error":"<short text>"}` (Toolbelt shows the text, at most 200 characters).
+  - Later operations (e.g. shuffle) may be added the same way. Shuffle and repeat should preferably be exposed through
+    standard SMTC instead (`IsShuffleEnabled`, `AutoRepeatMode` and their change requests), which Toolbelt could read for
+    any player; not implemented yet.
+- **Toolbelt's side (security):** the pipe is opened with `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`, so the
+  server can identify but never impersonate Toolbelt. Right after connecting, before sending anything,
+  `GetNamedPipeServerProcessId` must equal `<pid>` and that process's image file name must be `ytm-revamped-gpui.exe`
+  (case-insensitive); otherwise the connection is dropped (no pipe squatting by another process).
+- **Server's side (expected of YTM Revamped):** create the pipe with a DACL granting access only to the current user
+  (plus SYSTEM if wanted), with `PIPE_REJECT_REMOTE_CLIENTS`, and with `FILE_FLAG_FIRST_PIPE_INSTANCE` for the first
+  instance; keep an instance listening (a new one before serving the current client, or quickly after). Treat every
+  request as untrusted: cap the line length (e.g. 4 KB), parse strictly, refuse unknown `v`/`op` with an error reply,
+  clamp `volume` to 0..100 (non-integers refused), never block the UI or audio thread on the pipe, and answer within
+  ~100 ms. One reply per request; the client closes the connection.
 
 ### Native authority and lifecycle hardening (v0.6)
 

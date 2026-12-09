@@ -153,22 +153,29 @@
     : base,
   );
 
-  // Volume (MD-5): the playing app's own volume, else the system's (Rust decides; `target` says which). The speaker
-  // button opens a slider pop-up over the controls; it closes after 3 s without interaction, on Esc, or with the bubble.
-  type Volume = { level: number; muted: boolean; target: 'app' | 'system'; app_name: string };
+  // Volume (MD-5): YTM Revamped's own volume over its control pipe; null (no speaker) for any other player or when the
+  // client doesn't answer. The speaker button opens a slider pop-up over the controls; it closes after 3 s without
+  // interaction, on Esc, or with the bubble.
+  type Volume = { level: number; muted: boolean };
+  const volName = 'YTM Revamped';
+  const ytm = $derived(!!np && /^YtmRevamped\.Gpui\.\d+$/i.test(np.id));
   let vol = $state<Volume | null>(null);
   let volOpen = $state(false);
   let volIdle: number | undefined;
   let holding = false;
   let speakerEl = $state<HTMLButtonElement>();
   let rangeEl = $state<HTMLInputElement>();
-  const volName = $derived(vol?.target === 'app' ? vol.app_name || 'App' : 'System');
   const speaker = $derived(!vol || vol.muted || vol.level === 0 ? 'volume-x' : vol.level < 50 ? 'volume-1' : 'volume-2');
-  // Read when the bubble opens on a track, and when the player changes.
-  const volKey = $derived(down && item?.kind === 'media' && np ? np.id : null);
+  // Read when the bubble opens on a YTM Revamped track, and when the session or track changes (a client that starts or
+  // stops answering shows or hides the speaker). Another player: no speaker, no call.
+  const volKey = $derived(down && item?.kind === 'media' && np && ytm ? `${np.id}\n${np.title}` : null);
   $effect(() => {
-    if (!volKey) return;
-    invoke<Volume>('media_volume_get').then((v) => volKey && (vol = v), () => (vol = null));
+    if (!ytm) vol = null;
+  });
+  $effect(() => {
+    const key = volKey;
+    if (!key) return;
+    invoke<Volume | null>('media_volume_get').then((v) => volKey === key && (vol = v), () => volKey === key && (vol = null));
   });
   $effect(() => {
     if (!down) closeVol(false);
