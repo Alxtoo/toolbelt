@@ -1,8 +1,10 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
+  import FlyoutLayout from './lib/FlyoutLayout.svelte';
   import Icon from './lib/Icon.svelte';
   import { pieceOf } from './lib/layout';
+  import { settingsTab, showTab } from './lib/settingsTab.svelte';
   import type { Settings } from './lib/types';
   import { listen } from '@tauri-apps/api/event';
   import { invalid, merge } from './lib/autosave';
@@ -111,20 +113,30 @@
     ['dark', 'Dark'],
   ] as const;
 
-  // Flyout header: which buttons show (module: the one that must be on for it) and the icon size.
-  const headerButtons = [
-    ['ocr', 'Copy text from screen', 'ocr'],
-    ['colors', 'Pick a color', 'colors'],
-    ['awake', 'Keep awake', 'awake'],
-    ['settings', 'Settings', null],
-    ['open', 'Open Toolbelt', null],
+  // Sub-sections, each with the config fields it shows (a tab whose field has an error reads red). The last one is
+  // remembered (settingsTab); an unknown one opens General.
+  const tabs = [
+    ['general', 'General', ['history_limit', 'start_with_windows']],
+    ['appearance', 'Appearance', ['theme', 'mode']],
+    ['flyout', 'Flyout', ['flyout_buttons', 'flyout_icon_size', 'flyout_media']],
+    ['modules', 'Modules', ['modules', 'overview']],
+    ['shortcuts', 'Shortcuts', ['hotkey', 'ocr_hotkey', 'color_hotkey']],
+    ['gmail', 'Gmail', []],
+    ['updates', 'Updates', ['check_updates']],
+    ['data', 'Data', []],
   ] as const;
-  const iconSizes = [
-    [16, 'Small'],
-    [20, 'Medium'],
-    [24, 'Large'],
-  ] as const;
-  const moduleOn = (id: string | null) => !id || (s?.modules[id] ?? true);
+  const tab = $derived(tabs.some(([id]) => id === settingsTab.id) ? settingsTab.id : 'general');
+  const bad = (fields: readonly string[]) => fields.some((f) => fieldErr[f]);
+  function tabKeys(e: KeyboardEvent) {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const i = (tabs.findIndex(([id]) => id === tab) + step + tabs.length) % tabs.length;
+    showTab(tabs[i][0]);
+    document.getElementById(`tab-${tabs[i][0]}`)?.focus();
+  }
+  type FlyoutField = 'flyout_buttons' | 'flyout_icon_size' | 'flyout_media';
+  const setFlyout = (field: FlyoutField, value: Settings[FlyoutField]) => ((s![field] = value as never), edit(field));
 
   // Settings → Modules: one line on what each module does (by id, so a new module only needs its modules.ts line).
   const blurbs: Record<string, string> = {
@@ -210,163 +222,173 @@
 {/snippet}
 
 {#if s}
-  <section class="settings first">
+  <div class="top">
     <h2>Settings <span class="saved" class:on={saved} aria-live="polite">{saved ? 'Saved' : ''}</span></h2>
     {#if s.config_problem}<p class="err field" role="alert">{s.config_problem}</p>{/if}
-    {#each hotkeyFields as [field, label, placeholder] (field)}
-      <label>
-        <span>{label}</span>
-        <input bind:value={s[field]} {placeholder} spellcheck="false" class:bad={fieldErr[field]} aria-invalid={!!fieldErr[field]}
-          aria-describedby={fieldErr[field] ? `err-${field}` : undefined} oninput={() => edit(field, 500)} onblur={() => flush(field)} onkeydown={enter(field)} />
-        {@render err(field)}
-      </label>
-    {/each}
-    <label>
-      <span>Clipboard history limit</span>
-      <input type="number" min="1" max="100000" bind:value={s.history_limit} class:bad={fieldErr.history_limit} aria-invalid={!!fieldErr.history_limit}
-        aria-describedby={fieldErr.history_limit ? 'err-history_limit' : undefined}
-        oninput={() => edit('history_limit', 500)} onblur={() => flush('history_limit')} onkeydown={enter('history_limit')} />
-      {@render err('history_limit')}
-    </label>
-    <label class="check">
-      <input type="checkbox" bind:checked={s.start_with_windows} onchange={() => edit('start_with_windows')} />
-      <span>Start with Windows</span>
-    </label>
-    <label class="check">
-      <input type="checkbox" bind:checked={s.check_updates} onchange={() => edit('check_updates')} />
-      <span>Check for updates daily (github.com)</span>
-    </label>
-    <h3>Appearance</h3>
-    <div class="looks" role="radiogroup" aria-label="Look">
-      {#each looks as [id, label, hint] (id)}
-        <label class="look" class:on={s.theme === id}>
-          <input type="radio" name="theme" value={id} checked={s.theme === id} onchange={() => ((s!.theme = id), edit('theme'))} />
-          <span class="swatch {id}"></span>
-          <span><b>{label}</b><span class="hint">{hint}</span></span>
-        </label>
+    <div class="tabs" role="tablist" aria-label="Settings sections">
+      {#each tabs as [id, label, fields] (id)}
+        <button type="button" role="tab" id="tab-{id}" aria-selected={tab === id} aria-controls="settings-panel" tabindex={tab === id ? 0 : -1}
+          class:on={tab === id} class:bad={bad(fields)} onclick={() => showTab(id)} onkeydown={tabKeys}>{label}</button>
       {/each}
     </div>
-    <div class="modes" role="radiogroup" aria-label="Color mode">
-      {#each colorModes as [id, label] (id)}
-        <label class:on={s.mode === id}>
-          <input type="radio" name="mode" value={id} checked={s.mode === id} onchange={() => ((s!.mode = id), edit('mode'))} />
-          {label}
+  </div>
+  <div id="settings-panel" role="tabpanel" aria-labelledby="tab-{tab}">
+    {#if tab === 'general'}
+      <section class="settings">
+        <label>
+          <span>Clipboard history limit</span>
+          <input type="number" min="1" max="100000" bind:value={s.history_limit} class:bad={fieldErr.history_limit} aria-invalid={!!fieldErr.history_limit}
+            aria-describedby={fieldErr.history_limit ? 'err-history_limit' : undefined}
+            oninput={() => edit('history_limit', 500)} onblur={() => flush('history_limit')} onkeydown={enter('history_limit')} />
+          {@render err('history_limit')}
         </label>
-      {/each}
-    </div>
-    <span class="hint">System follows Windows' app mode (Personalization → Colors).</span>
-    {@render err('theme')}
-    {@render err('mode')}
-    <h3>Flyout</h3>
-    <div class="checks" role="group" aria-label="Header buttons">
-      {#each headerButtons as [id, label, mod] (id)}
         <label class="check">
-          <input type="checkbox" checked={s.flyout_buttons[id] ?? true} disabled={!moduleOn(mod)}
-            onchange={(e) => ((s!.flyout_buttons = { ...s!.flyout_buttons, [id]: e.currentTarget.checked }), edit('flyout_buttons'))} />
-          <span>{label}</span>
+          <input type="checkbox" bind:checked={s.start_with_windows} onchange={() => edit('start_with_windows')} />
+          <span>Start with Windows</span>
         </label>
-      {/each}
-    </div>
-    <span class="hint">Header buttons. A disabled module's button stays hidden.</span>
-    <div class="modes" role="radiogroup" aria-label="Header icon size">
-      {#each iconSizes as [px, label] (px)}
-        <label class:on={s.flyout_icon_size === px}>
-          <input type="radio" name="flyout_icon_size" value={px} checked={s.flyout_icon_size === px}
-            onchange={() => ((s!.flyout_icon_size = px), edit('flyout_icon_size'))} />
-          {label}
-        </label>
-      {/each}
-    </div>
-    <span class="hint">Header icon size.</span>
-    <label class="check">
-      <input type="checkbox" bind:checked={s.flyout_media} disabled={!moduleOn('media')} onchange={() => edit('flyout_media')} />
-      <span>Now playing card in the flyout</span>
-    </label>
-    {@render err('flyout_buttons')}
-    {@render err('flyout_icon_size')}
-    {@render err('flyout_media')}
-    <h3>Modules</h3>
-    <p class="hint">Turning a module on or off applies after a restart.</p>
-    <div class="mods">
-      {#each modules as m (m.id)}
-        {@const on = s.modules[m.id] ?? true}
-        {@const piece = pieceOf(m.id)}
-        <div class="mod" class:off={!on}>
-          <div class="mod-head">
-            <span class="mod-icon"><Icon name={m.icon} size={16} /></span>
-            <b>{m.name}</b>
-            <input type="checkbox" role="switch" class="switch" checked={on} aria-label="Enable {m.name}"
-              onchange={(e) => ((s!.modules[m.id] = e.currentTarget.checked), edit('modules'))} />
-          </div>
-          <span class="mod-desc">{blurbs[m.id] ?? ''}</span>
-          {#if piece}
-            <label class="mod-show">
-              <input type="checkbox" role="switch" class="switch small" checked={shownOn(piece)} disabled={!on}
-                onchange={(e) => showOn(piece, e.currentTarget.checked)} />
-              <span>{piece === 'tools' ? 'Quick actions on Overview' : 'Show on Overview'}</span>
+        {@render err('start_with_windows')}
+      </section>
+    {:else if tab === 'appearance'}
+      <section class="settings">
+        <div class="looks" role="radiogroup" aria-label="Look">
+          {#each looks as [id, label, hint] (id)}
+            <label class="look" class:on={s.theme === id}>
+              <input type="radio" name="theme" value={id} checked={s.theme === id} onchange={() => ((s!.theme = id), edit('theme'))} />
+              <span class="swatch {id}"></span>
+              <span><b>{label}</b><span class="hint">{hint}</span></span>
             </label>
-          {/if}
+          {/each}
         </div>
-      {/each}
-    </div>
-    {@render err('modules')}
-    {@render err('overview')}
-    {#if general}<span class="err field" role="alert">{general}</span>{/if}
-  </section>
-  {#if upd}
-    <section class="settings" id="updates">
-      <h3>Updates</h3>
-      <div class="state">
-        Toolbelt {upd.current}
-        {#if upd.available}· <span class="ok">{upd.available} is available</span>
-        {:else if upd.checked_at && !upd.error}· up to date{/if}
-        {#if upd.checked_at}· checked {new Date(upd.checked_at).toLocaleString()}{/if}
-      </div>
-      {#if upd.error}<div class="state err">{upd.error}</div>{/if}
-      {#if progress}
-        <div class="state shimmer">
-          Downloading {mb(progress.downloaded)}{progress.total ? ` / ${mb(progress.total)}` : ''} MB… Toolbelt restarts when it's installed.
+        <div class="modes" role="radiogroup" aria-label="Color mode">
+          {#each colorModes as [id, label] (id)}
+            <label class:on={s.mode === id}>
+              <input type="radio" name="mode" value={id} checked={s.mode === id} onchange={() => ((s!.mode = id), edit('mode'))} />
+              {label}
+            </label>
+          {/each}
         </div>
-        <progress max={progress.total ?? undefined} value={progress.total ? progress.downloaded : undefined}></progress>
-      {/if}
-      {#if installErr}<div class="state err">{installErr}</div>{/if}
-      <div class="row">
-        <button type="button" disabled={upd.checking || !!progress} onclick={() => invoke('update_check')}><Icon name="refresh" /> <span class:shimmer={upd.checking}>{upd.checking ? 'Checking…' : 'Check now'}</span></button>
-        {#if upd.available}
-          <button type="button" class="primary" disabled={!!progress} onclick={install}><Icon name="download" /> Install {upd.available} and restart</button>
+        <span class="hint">System follows Windows' app mode (Personalization → Colors).</span>
+        {@render err('theme')}
+        {@render err('mode')}
+      </section>
+    {:else if tab === 'flyout'}
+      <section class="settings">
+        <FlyoutLayout {s} set={setFlyout} />
+        <span class="hint">The flyout's Edit button changes these too, right in the flyout.</span>
+        {@render err('flyout_buttons')}
+        {@render err('flyout_icon_size')}
+        {@render err('flyout_media')}
+      </section>
+    {:else if tab === 'modules'}
+      <section class="settings wide">
+        <p class="hint">Turning a module on or off applies after a restart.</p>
+        <div class="mods">
+          {#each modules as m (m.id)}
+            {@const on = s.modules[m.id] ?? true}
+            {@const piece = pieceOf(m.id)}
+            <div class="mod" class:off={!on}>
+              <div class="mod-head">
+                <span class="mod-icon"><Icon name={m.icon} size={16} /></span>
+                <b>{m.name}</b>
+                <input type="checkbox" role="switch" class="switch" checked={on} aria-label="Enable {m.name}"
+                  onchange={(e) => ((s!.modules[m.id] = e.currentTarget.checked), edit('modules'))} />
+              </div>
+              <span class="mod-desc">{blurbs[m.id] ?? ''}</span>
+              {#if piece}
+                <label class="mod-show">
+                  <input type="checkbox" role="switch" class="switch small" checked={shownOn(piece)} disabled={!on}
+                    onchange={(e) => showOn(piece, e.currentTarget.checked)} />
+                  <span>{piece === 'tools' ? 'Quick actions on Overview' : 'Show on Overview'}</span>
+                </label>
+              {/if}
+            </div>
+          {/each}
+        </div>
+        {@render err('modules')}
+        {@render err('overview')}
+      </section>
+    {:else if tab === 'shortcuts'}
+      <section class="settings">
+        {#each hotkeyFields as [field, label, placeholder] (field)}
+          <label>
+            <span>{label}</span>
+            <input bind:value={s[field]} {placeholder} spellcheck="false" class:bad={fieldErr[field]} aria-invalid={!!fieldErr[field]}
+              aria-describedby={fieldErr[field] ? `err-${field}` : undefined} oninput={() => edit(field, 500)} onblur={() => flush(field)} onkeydown={enter(field)} />
+            {@render err(field)}
+          </label>
+        {/each}
+      </section>
+    {:else if tab === 'gmail'}
+      <form class="settings" onsubmit={(e) => (e.preventDefault(), mailSave())}>
+        <p class="hint">Verification codes from Gmail, copied for you.</p>
+        {#if mail?.configured}
+          <div class="state" class:ok={mail.state === 'connected'} class:err={mail.state === 'error'} class:shimmer={mail.state === 'connecting'}>
+            {mail.email} · {stateLabel[mail.state]}{mail.error_message ? ` — ${mail.error_message}` : ''}
+          </div>
         {/if}
-      </div>
-    </section>
-  {/if}
-  <form class="settings" onsubmit={(e) => (e.preventDefault(), mailSave())}>
-    <h3>Gmail verification codes</h3>
-    {#if mail?.configured}
-      <div class="state" class:ok={mail.state === 'connected'} class:err={mail.state === 'error'} class:shimmer={mail.state === 'connecting'}>
-        {mail.email} · {stateLabel[mail.state]}{mail.error_message ? ` — ${mail.error_message}` : ''}
-      </div>
+        <label>
+          <span>Gmail address</span>
+          <input type="email" bind:value={email} placeholder="you@gmail.com" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>
+          <span>App password</span>
+          <input type="password" bind:value={password} placeholder={mail?.configured ? 'Stored — enter a new one to replace it' : '16 letters'} autocomplete="new-password" spellcheck="false" />
+        </label>
+        <p class="hint">Needs 2-Step Verification. Create one in Google Account → Security → 2-Step Verification → App passwords.</p>
+        <div class="row">
+          <button type="submit" class="primary" disabled={busy || !email || !password}>Test & Save</button>
+          {#if mail?.configured}<button type="button" disabled={busy} onclick={mailForget}>Forget</button>{/if}
+          {#if mailMsg}<span class:ok={mailMsg.ok && !busy} class:shimmer={busy} class:err={!mailMsg.ok}>{mailMsg.msg}</span>{/if}
+        </div>
+      </form>
+    {:else if tab === 'updates'}
+      <section class="settings" id="updates">
+        <label class="check">
+          <input type="checkbox" bind:checked={s.check_updates} onchange={() => edit('check_updates')} />
+          <span>Check for updates daily (github.com)</span>
+        </label>
+        {@render err('check_updates')}
+        {#if upd}
+          <div class="state">
+            Toolbelt {upd.current}
+            {#if upd.available}· <span class="ok">{upd.available} is available</span>
+            {:else if upd.checked_at && !upd.error}· up to date{/if}
+            {#if upd.checked_at}· checked {new Date(upd.checked_at).toLocaleString()}{/if}
+          </div>
+          {#if upd.error}<div class="state err">{upd.error}</div>{/if}
+          {#if progress}
+            <div class="state shimmer">
+              Downloading {mb(progress.downloaded)}{progress.total ? ` / ${mb(progress.total)}` : ''} MB… Toolbelt restarts when it's installed.
+            </div>
+            <progress max={progress.total ?? undefined} value={progress.total ? progress.downloaded : undefined}></progress>
+          {/if}
+          {#if installErr}<div class="state err">{installErr}</div>{/if}
+          <div class="row">
+            <button type="button" disabled={upd.checking || !!progress} onclick={() => invoke('update_check')}><Icon name="refresh" /> <span class:shimmer={upd.checking}>{upd.checking ? 'Checking…' : 'Check now'}</span></button>
+            {#if upd.available}
+              <button type="button" class="primary" disabled={!!progress} onclick={install}><Icon name="download" /> Install {upd.available} and restart</button>
+            {/if}
+          </div>
+        {/if}
+      </section>
+    {:else if tab === 'data'}
+      {#await import('./lib/DataSettings.svelte') then m}<m.default />{/await}
     {/if}
-    <label>
-      <span>Gmail address</span>
-      <input type="email" bind:value={email} placeholder="you@gmail.com" autocomplete="off" spellcheck="false" />
-    </label>
-    <label>
-      <span>App password</span>
-      <input type="password" bind:value={password} placeholder={mail?.configured ? 'Stored — enter a new one to replace it' : '16 letters'} autocomplete="new-password" spellcheck="false" />
-    </label>
-    <p class="hint">Needs 2-Step Verification. Create one in Google Account → Security → 2-Step Verification → App passwords.</p>
-    <div class="row">
-      <button type="submit" class="primary" disabled={busy || !email || !password}>Test & Save</button>
-      {#if mail?.configured}<button type="button" disabled={busy} onclick={mailForget}>Forget</button>{/if}
-      {#if mailMsg}<span class:ok={mailMsg.ok && !busy} class:shimmer={busy} class:err={!mailMsg.ok}>{mailMsg.msg}</span>{/if}
-    </div>
-  </form>
-  {#await import('./lib/DataSettings.svelte') then m}<m.default />{/await}
+    {#if general}<p class="err field general" role="alert">{general}</p>{/if}
+  </div>
 {/if}
 
 <style>
-  .settings { max-width: 420px; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
-  .settings.first { max-width: 700px; }
-  .settings.first > :not(.mods, h2, h3, .row) { max-width: 372px; }
+  .top { padding: 20px 24px 0; display: flex; flex-direction: column; gap: 10px; }
+  /* Sub-section tabs: a wrapping row (no horizontal scroll at the window's 640 px minimum). */
+  .tabs { display: flex; flex-wrap: wrap; gap: 2px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .tabs button { padding: 4px 10px; border-radius: 6px; font-size: 13px; color: var(--muted); background: none; }
+  .tabs button:hover { color: var(--text); }
+  .tabs button.on { color: var(--text); background: var(--card-sel); }
+  .tabs button.bad { color: var(--red); }
+  .settings { max-width: 420px; padding: 16px 24px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .settings.wide { max-width: 700px; }
+  .general { margin: 0 24px 20px; }
   .saved { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--muted); opacity: 0; transition: opacity 200ms; }
   .saved.on { opacity: 1; }
   .mods { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; }
@@ -398,13 +420,11 @@
   .switch:disabled { opacity: 0.5; cursor: default; }
   @media (prefers-reduced-motion: reduce) { .switch, .switch::after { transition: none; } }
   h2 { margin: 0 0 4px; font-size: 16px; }
-  h3 { margin: 8px 0 0; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
   label { display: flex; flex-direction: column; gap: 4px; }
   label > span { color: var(--muted); font-size: 12px; }
   .check { flex-direction: row; align-items: center; gap: 8px; }
   .check > span { color: var(--text); font-size: 13px; }
   .check:has(input:disabled) > span { color: var(--muted); }
-  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
   .row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
   .primary { background: var(--card-sel); padding: 6px 16px; border: 1px solid var(--border); }
   .hint, .state { margin: 0; color: var(--muted); font-size: 12px; }

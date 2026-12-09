@@ -3,9 +3,9 @@
   import { listen } from '@tauri-apps/api/event';
   import { onMount, tick } from 'svelte';
   import Icon from './lib/Icon.svelte';
+  import FlyoutLayout from './lib/FlyoutLayout.svelte';
   import Island from './lib/Island.svelte';
-  import Mark from './lib/Mark.svelte';
-  import { applyLook, enabled, type Settings } from './lib/types';
+  import { applyLook, enabled, HEADER_BUTTONS, headerButton, type Settings } from './lib/types';
   import AwakeToggle from './modules/awake/Toggle.svelte';
   import ClipboardCard from './modules/clipboard/Card.svelte';
   import MailCard from './modules/mail/Card.svelte';
@@ -18,9 +18,41 @@
   let input = $state<HTMLInputElement>();
   let settings = $state<Settings | null>(null);
   const on = (id: string) => enabled(settings, id);
-  // Header customisation (Settings → Flyout): a button shows when its module is on and it isn't switched off.
-  const btn = (id: string) => settings?.flyout_buttons?.[id] ?? true;
+  // Header customisation (Settings → Flyout, or the Edit sheet here): a button shows when its module is on and it isn't
+  // switched off.
+  const btn = (id: string) => headerButton(settings, id);
   const size = $derived(settings?.flyout_icon_size ?? 20);
+  const mediaCard = $derived(on('media') && (settings?.flyout_media ?? false));
+
+  // Edit sheet: the header options, saved at once through the flyout's own narrow command (flyout_layout_save: the
+  // flyout can't call save_settings). The change shows at once; a refused one is put back.
+  let editing = $state(false);
+  let layoutErr = $state('');
+  const ARG = { flyout_buttons: 'buttons', flyout_icon_size: 'iconSize', flyout_media: 'media' } as const;
+  async function setLayout(field: keyof typeof ARG, value: Settings[keyof typeof ARG]) {
+    if (!settings) return;
+    const before = $state.snapshot(settings[field]);
+    settings = { ...settings, [field]: value };
+    // Rust refuses ids it doesn't know: drop any a hand-edited config.toml may hold.
+    const arg = field === 'flyout_buttons' ? Object.fromEntries(Object.entries(value as Record<string, boolean>).filter(([k]) => HEADER_BUTTONS.some(([id]) => id === k))) : value;
+    try {
+      settings = await invoke<Settings>('flyout_layout_save', { [ARG[field]]: arg });
+      layoutErr = '';
+    } catch (err) {
+      if (settings) settings = { ...settings, [field]: before };
+      layoutErr = String(err);
+    }
+  }
+  async function closeEdit() {
+    editing = false;
+    layoutErr = '';
+    await tick();
+    input?.focus();
+  }
+  // Keys in the sheet (arrows in the size group, Enter, Delete) stay away from the clip list's window shortcuts; Esc
+  // still reaches the window handler, which closes the sheet.
+  const sheetKeys = (e: KeyboardEvent) => void (e.key !== 'Escape' && e.stopPropagation());
+  const focusFirst = (el: HTMLElement) => void el.querySelector<HTMLElement>('input:not(:disabled)')?.focus();
   // Replays the list slide-in once per open.
   let opening = $state(false);
   let openTimer: number | undefined;
@@ -76,6 +108,7 @@
     const unSettings = listen<Settings>('settings-changed', (e) => (settings = e.payload)); // the same data get_settings gives
     const un = listen('flyout-shown', async () => {
       loadSettings();
+      editing = false;
       rec.forget(); // a new search
       input?.focus();
       input?.select();
@@ -89,7 +122,10 @@
   });
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && editing) {
+      e.preventDefault();
+      closeEdit();
+    } else if (e.key === 'Escape') {
       e.preventDefault();
       query = '';
       invoke('hide_flyout');
@@ -100,18 +136,28 @@
 <svelte:window {onkeydown} />
 
 <div class="panel" class:opening>
-  <!-- --hb: the header's button squares and the island's height, from the icon size (16/20/24 -> 26/30/34). -->
-  <header style:--hb="{size + 10}px">
-    <span class="logo"><Mark /></span>
-    <Island show={on} {size} />
+  <!-- The header (the island at its left, its expanded card under it), then the edit sheet, the "Now playing" card if
+       on, the code | timer tiles and the clipboard list filling the rest. -->
+  <Island show={on} {size} {mediaCard}>
     {#if on('ocr') && btn('ocr')}<button title="Copy text from screen" aria-label="Copy text from screen" onclick={() => invoke('ocr_start')}><Icon name="scan-text" {size} /></button>{/if}
     {#if on('colors') && btn('colors')}<button title="Pick a color" aria-label="Pick a color" onclick={() => invoke('color_start')}><Icon name="pipette" {size} /></button>{/if}
     {#if on('awake') && btn('awake')}<AwakeToggle {size} />{/if}
     {#if btn('settings')}<button title="Settings" aria-label="Settings" onclick={() => invoke('open_main', { view: 'settings' })}><Icon name="gear" {size} /></button>{/if}
+    {#if btn('edit')}<button title="Edit flyout" aria-label="Edit flyout" aria-pressed={editing} class:on={editing} onclick={() => (editing ? closeEdit() : (editing = true))}><Icon name="customize" {size} /></button>{/if}
     {#if btn('open')}<button title="Open Toolbelt" aria-label="Open Toolbelt" onclick={() => invoke('open_main', { view: null })}><Icon name="open" {size} /></button>{/if}
-  </header>
-  <!-- Layout A: now playing, then code | timer tiles, then the clipboard list filling the rest. -->
-  {#if on('media') && (settings?.flyout_media ?? true)}<MediaCard />{/if}
+  </Island>
+  {#if editing && settings}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keydown only keeps keys from the clip list) -->
+    <section class="sheet" aria-label="Edit flyout" onkeydown={sheetKeys} use:focusFirst>
+      <div class="sheet-head">
+        <b>Edit flyout</b>
+        <button class="done" onclick={closeEdit}>Done</button>
+      </div>
+      <FlyoutLayout s={settings} set={setLayout} inFlyout />
+      {#if layoutErr}<p class="err" role="alert">{layoutErr}</p>{/if}
+    </section>
+  {/if}
+  {#if mediaCard}<MediaCard />{/if}
   {#if on('mail') || on('timers')}
     <div class="tiles">
       {#if on('mail')}<MailCard />{/if}
@@ -148,16 +194,18 @@
   @keyframes in {
     from { opacity: 0; transform: translateY(6px); }
   }
-  header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 8px 6px 12px;
-    color: var(--muted);
+  .on { color: var(--text); background: var(--card-sel); }
+  .sheet {
+    flex-shrink: 0; display: flex; flex-direction: column; gap: 8px; margin: 0 8px 6px; padding: 10px 12px 12px;
+    background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); border-radius: 9px; animation: sheet 160ms ease-out;
   }
-  /* Icon buttons: square, the icon centred, as tall as the island; never squeezed (the island's room shrinks instead). */
-  header > :global(button) { flex: none; display: flex; align-items: center; justify-content: center; width: var(--hb); height: var(--hb); padding: 0; }
-  .logo { color: var(--text); display: flex; flex: none; }
+  @keyframes sheet {
+    from { opacity: 0; transform: translateY(-4px); }
+  }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; }
+  .sheet-head b { font-weight: 600; }
+  .done { padding: 3px 12px; background: var(--card-sel); }
+  .err { margin: 0; color: var(--red); font-size: 12px; }
   .tiles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0 8px 6px; flex-shrink: 0; }
   .search { margin: 2px 8px 6px; padding: 5px 10px; background: var(--bg); flex-shrink: 0; }
   /* Focused at every open, so no focus ring: a faint inner edge instead (keyboard focus never leaves it unmarked). */
@@ -180,6 +228,6 @@
     from { opacity: 0; transform: translateY(5px); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .panel, .opening :global(.list > *) { animation: none; }
+    .panel, .sheet, .opening :global(.list > *) { animation: none; }
   }
 </style>

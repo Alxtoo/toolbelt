@@ -3,6 +3,7 @@
 const COMMANDS: &[&str] = &[
     "get_settings",
     "save_settings",
+    "flyout_layout_save",
     "open_main",
     "hide_flyout",
     "paste_session",

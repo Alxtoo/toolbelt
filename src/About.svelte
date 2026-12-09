@@ -8,6 +8,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
   import Icon from './lib/Icon.svelte';
+  import { showTab } from './lib/settingsTab.svelte';
   import { renderMarkdown } from './lib/markdown';
   import type { Settings } from './lib/types';
   import { unitTable, zoneAliasTable } from './modules/convert/convert';
@@ -60,16 +61,9 @@
     jump.to = '';
   });
 
-  // Settings loads its Updates section asynchronously: scroll once it's there.
   function toUpdates() {
+    showTab('updates');
     go('settings');
-    const until = performance.now() + 2000;
-    const find = () => {
-      const el = document.getElementById('updates');
-      if (el) el.scrollIntoView();
-      else if (performance.now() < until) requestAnimationFrame(find);
-    };
-    requestAnimationFrame(find);
   }
 
   // Release links open in the default browser; the WebView never follows them.

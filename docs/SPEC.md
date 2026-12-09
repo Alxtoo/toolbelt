@@ -17,7 +17,7 @@ Local-only, starts fast, ~0% CPU idle. UI language: English.
 | Surface | Opened by | Content |
 |---|---|---|
 | **Flyout** (~320×440, borderless, rounded, dark, anchored bottom-right above tray) | Tray single-click, global hotkey (`Ctrl+Shift+Space`, configurable) | Module cards + search box focused. Hides on blur / `Esc`. |
-| **Main window** (~900×560, resizable, own title bar: UI-4) | Tray double-click, "Open Toolbelt" in tray menu / flyout | Full UI per module. Clipboard: left sidebar (Recent, Pinned, Collections), table (Title, Type, Date/time relative), search, preview pane. Columns are separated by draggable splitters (UI-2); the app sidebar collapses to an icon rail (UI-1). |
+| **Main window** (~900×560, resizable, own title bar: UI-4) | Tray double-click, "Open Toolbelt" in tray menu / flyout (that flyout button is off by default, FL-2; the flyout's gear opens Settings) | Full UI per module. Clipboard: left sidebar (Recent, Pinned, Collections), table (Title, Type, Date/time relative), search, preview pane. Columns are separated by draggable splitters (UI-2); the app sidebar collapses to an icon rail (UI-1). |
 | **Tray menu** (right-click) | — | Open, Settings, Keep awake ✓, Start with Windows ✓, Quit |
 
 Look (v0.4, mockup `design/pretty-mockup.html`; light mode v0.6): glass, dark or light (color mode, UI-3). Two themes, picked in Settings → Appearance (UI-3), are token sets
@@ -72,7 +72,11 @@ Don't put icons in layers that are transformed by fractional amounts while at re
 - **C-1** Tray icon; single-click toggles flyout; double-click opens main window (and hides flyout).
 - **C-2** Global hotkey opens flyout with search focused in <150 ms.
 - **C-3** Start with Windows toggle; single instance (second launch shows flyout).
-- **C-4** Settings view; each module can be enabled/disabled in config. (v0.6) No Save button: every setting applies and saves on change (text fields 500 ms after the last keystroke, or on Enter / leaving the field). A value is checked first (history limit 1-100000 in the page; hotkeys by Rust, which registers them); a refused value stays on screen with its error next to the field and isn't saved, and the last good value stays active. Only the Gmail login keeps "Test & Save". `save_settings` takes a patch (only the changed fields), applied to the current config under its lock, and the page sends saves one at a time in order (`lib/settings.ts`), so saves from Settings, the Overview layout and `mail_save` never undo each other; every window follows `settings-changed`.
+- **C-4** Settings view; each module can be enabled/disabled in config. (v0.7) The page is split into sub-sections picked from a
+  wrapping tab row at its top (no horizontal scroll at the 640×400 minimum): General (history limit, start with Windows),
+  Appearance, Flyout, Modules, Shortcuts (the hotkeys), Gmail, Updates (the daily check and install), Data. A tab whose field
+  has an error reads red; ←/→ move between tabs. The last one is remembered (localStorage); other pages and windows can open
+  one: `open_main` with view `settings:<tab>` (the Codes card / page open Gmail, About opens Updates). (v0.6) No Save button: every setting applies and saves on change (text fields 500 ms after the last keystroke, or on Enter / leaving the field). A value is checked first (history limit 1-100000 in the page; hotkeys by Rust, which registers them); a refused value stays on screen with its error next to the field and isn't saved, and the last good value stays active. Only the Gmail login keeps "Test & Save". `save_settings` takes a patch (only the changed fields), applied to the current config under its lock, and the page sends saves one at a time in order (`lib/settings.ts`), so saves from Settings, the Overview layout and `mail_save` never undo each other; every window follows `settings-changed`.
 - **C-5** (v0.6) config.toml is written to a synced temp file renamed over it, so a failed write never truncates it. Only a missing file gets defaults written; one that can't be read, isn't UTF-8 or isn't valid TOML is kept, copied to `config.toml.bad-<unix time>`, and the app runs on defaults in memory and says so at the top of Settings until a save writes a good file.
 
 ### Clipboard (M1) — replaces ClipClip
@@ -277,22 +281,46 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   that page in the main window. It ticks once a second only while a timer runs or a code is still valid, and only while shown.
   (v0.6) Fired alarms cannot be hidden by dismissed history; running durations use the elapsed-time countdown and ordering
   from AL-2 even when the wall clock changes.
-  (v0.7) The header has no "TOOLBELT" title (the mark stays); the island takes the room between the mark and the buttons, and
-  the buttons never shrink for it. The pill is as tall as the header buttons (icon size + 10 px, FL-2) with an icon of the header
-  size. It sits next to the mark; hover or keyboard focus springs it rightwards over the header buttons too (up to the header's
-  right padding, the buttons covered meanwhile) with the long text; for the track it then also shows previous /
-  play-pause / next (16 px icons, the current-session commands `media_prev` / `media_play_pause` / `media_next`, disabled per
-  `can_prev` / `can_play_pause` / `can_next`; a control never opens the main window). While hovered, an item that goes away
-  (the track paused from the pill) stays until the pointer leaves. Text wider than the pill (hovered, or open on news) scrolls
+  (v0.7) The flyout header has no title and no mark: the pill starts at the header's left padding and takes the room left
+  of the buttons, which never shrink for it. The pill is as tall as the header buttons (icon size + 10 px, FL-2) with a glyph
+  of the header size: alarm / key / clock icons, and for a track its cover as a small rounded thumbnail or, without one,
+  four equalizer bars (CSS, `currentColor`) that move only while it plays (static when paused, under reduced motion and in a
+  hidden window). `lib/Island.svelte` renders the header itself (the buttons are passed in) and the **expanded island**.
+  **Expanded island:** hovering the pill (or keyboard focus on it, `:focus-visible` only, so a mouse click on a control
+  doesn't keep it open) grows it down into a card under the header, at the top of the flyout's content and in the layout
+  flow (it pushes the tiles, the search and the list down): the pill's bottom goes square and a neck as wide as the pill joins
+  it to a full-width card in the same island color, whose height springs open (grid rows `0fr` -> `1fr` with the pill's
+  `linear()` spring; no motion under reduced motion or in a hidden window). It is the header's last flex line (`order`), right
+  after the pill in the DOM, so Tab goes pill -> card -> header buttons; closed it is `inert`. It stays open while the
+  pointer is on the pill or the card, with a 200 ms grace when it leaves both (pill -> card never closes it), or while
+  keyboard focus is in either; reset on `flyout-shown`. Content: a track: cover (or the bars), title (marquee while it
+  overflows), artist · app, progress (MD-3/MD-4 `Progress`), previous / play-pause / next (16 px, the current-session
+  commands `media_prev` / `media_play_pause` / `media_next`, disabled per `can_prev` / `can_play_pause` / `can_next`);
+  a timer: name, split-flap countdown, cancel; a fired alarm: name, Done, Dismiss; a code: sender, the code (not
+  selectable: copy through the button keeps it out of Win+V), copy, the expiry bar. When something plays and the island holds
+  something else, a compact media row (glyph, title, previous / play-pause / next) sits under it. A click on the pill or the
+  card's title area opens that page in the main window; a control never does. While expanded, an item that goes away (the
+  track paused, the timer cancelled: "Done") stays until it closes. With the "Now playing" card on (FL-2) a track has
+  nothing to add, so it doesn't expand (the compact media row isn't shown either).
+  **Marquee** (`lib/Marquee.svelte`, the pill while open on news and the card's track title): text wider than its box scrolls
   without resizing it: 1 s pause, left at 30 px/s to show the end, 1 s pause, back three times as fast, looping; a CSS
   `transform` animation whose distance (`--shift`) is measured and whose pauses are stops of a computed `linear()` easing.
-  None under `prefers-reduced-motion` (ellipsis instead) or in a hidden window.
-- **FL-2** (v0.7) Settings → Flyout: which header buttons show (`flyout_buttons`: `ocr`, `colors`, `awake`, `settings`,
-  `open` -> shown; a missing entry is shown; a disabled module's button stays hidden whatever it says), the header icon size
-  (`flyout_icon_size`: Small 16 / Medium 20 / Large 24 px, buttons 26 / 30 / 34 px; default 20, other values read as 20) and
-  the "Now playing" card in the flyout (`flyout_media`, default on; the media module must be on too). Defaults keep an older
-  config.toml as before. Saved like any setting (C-4); the flyout follows `settings-changed` (the same data `get_settings`
-  gives it) and reloads on `flyout-shown`. The flyout's search box, focused at every open, shows a faint inner edge instead of
+  None under `prefers-reduced-motion` (ellipsis instead) or in a hidden window. Hovered, the pill keeps its compact text.
+- **FL-2** (v0.7) Settings → Flyout and the flyout's own **Edit** sheet: which header buttons show (`flyout_buttons`: `ocr`,
+  `colors`, `awake`, `settings`, `edit`, `open` -> shown; a missing entry is shown except `open`, Open Toolbelt, which is off
+  by default; a disabled module's button stays hidden whatever it says), the header icon size (`flyout_icon_size`: Small 16 /
+  Medium 20 / Large 24 px, buttons 26 / 30 / 34 px; default 20, other values read as 20) and the "Now playing" card in the
+  flyout (`flyout_media`, default off since the expanded island shows the track; the media module must be on too). The options
+  are one component (`lib/FlyoutLayout.svelte`) in both places. Settings saves them like any setting (C-4). The header's
+  Edit button (`customize` icon, "Edit flyout") opens a sheet under the header with the same options and Done (Esc closes it
+  too; keys inside it never reach the clip list); a change applies at once and is saved through `flyout_layout_save` (the
+  flyout can't call `save_settings`, which can rewrite every field): it takes only `buttons` (the whole map), `iconSize` and
+  `media`, each optional, refuses any button id outside that list or a size other than 16/20/24 (nothing saved), applies them
+  to the current config under its lock, writes config.toml like every save (C-5) and emits `settings-changed`, so Settings
+  follows; a refused change is put back in the sheet with the error. The sheet doesn't offer the Edit button itself (it can't
+  lock itself away); Settings can turn it off, and the gear button (Settings) or Open Toolbelt, if turned on, still reach the
+  main window. The flyout follows `settings-changed` (the same data `get_settings` gives it) and reloads on `flyout-shown`
+  (which also closes the sheet). The flyout's search box, focused at every open, shows a faint inner edge instead of
   the focus ring; other inputs and buttons keep theirs.
 - **MD-4** (v0.5) The media progress bar is calm: neutral white (45 % alpha) on a faint track, 2 px, no glow; on hover it grows to
   4 px, brightens and shows the handle, so seeking stays discoverable. Seeking itself is unchanged (MD-3).
@@ -319,11 +347,12 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   a Rust build before that test to inspect generated ACLs as well as source capabilities. Merely
   registering a handler is insufficient. New main-only data export/log commands and the other convert commands must not
   gain flyout access; test-only helpers must not enter production capabilities.
-- Flyout commands: `get_settings`, `open_main`, `hide_flyout`; `clip_list`, `clip_delete`, `clip_pin`,
+- Flyout commands: `get_settings`, `flyout_layout_save` (FL-2: the flyout's three header fields only, validated in Rust),
+  `open_main`, `hide_flyout`; `clip_list`, `clip_delete`, `clip_pin`,
   `clip_paste`, `paste_session` (the open flyout session, for a page that missed `flyout-shown`); `timer_list`, `timer_add`, `timer_create`, `timer_cancel`, `timer_dismiss`; `mail_status`,
   `mail_copy`; `media_state`, `media_play_pause`, `media_next`, `media_prev`, `media_seek`; `awake_get`,
   `awake_set`, `ocr_start`, `color_start`, `convert_history`, `convert_record`, `log_frontend_error`. Clipboard delete/pin,
-  live code read/copy and converter history (not sensitive: the search box's conversions) remain because they are existing flyout actions; notes, credentials, settings writes and updates are denied.
+  live code read/copy and converter history (not sensitive: the search box's conversions) remain because they are existing flyout actions; notes, credentials, settings writes (other than `flyout_layout_save`) and updates are denied.
 - Main commands: `get_settings`, `save_settings`, `open_main`; `clip_list`, `clip_detail`,
   `clip_image`, `clip_delete`, `clip_pin`, `clip_copy`; `collection_list`, `collection_create`,
   `collection_rename`, `collection_delete`, `collection_add`, `collection_remove`; `timer_list`,
@@ -335,7 +364,7 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   `scratch_export_html`, `scratch_copy_rich`; `ocr_start`, `color_start`, `color_list`, `color_copy`,
   `color_clear`, `color_saved_list`, `color_save`, `color_saved_delete`; `update_status`, `update_check`,
   `update_install`; `convert_history`, `convert_record`, `convert_delete`, `convert_clear`, `changelog`,
-  `open_url`; `data_info`, `data_export`, `data_open`, `log_frontend_error`. Main cannot invoke flyout-only hide/paste commands (`hide_flyout`, `paste_session`, `clip_paste`).
+  `open_url`; `data_info`, `data_export`, `data_open`, `log_frontend_error`. Main cannot invoke the flyout-only commands (`hide_flyout`, `paste_session`, `clip_paste`, `flyout_layout_save`: main saves through `save_settings`).
 - **UP-1 hardening:** Settings sends the displayed version with its install request. One operation
   gate covers automatic/manual checks, confirmation, download, verification and installer handoff;
   overlapping checks return current status and overlapping installs fail without queuing a later

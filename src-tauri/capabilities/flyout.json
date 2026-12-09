@@ -11,6 +11,7 @@
     "core:window:allow-is-visible",
     "core:window:allow-is-minimized",
     "allow-get-settings",
+    "allow-flyout-layout-save",
     "allow-open-main",
     "allow-hide-flyout",
     "allow-paste-session",

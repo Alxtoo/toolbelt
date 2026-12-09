@@ -631,6 +631,40 @@ fn save_settings(app: AppHandle, st: State<AppState>, patch: Patch) -> Result<Se
     Ok(settings(&app))
 }
 
+/// The flyout's own header editor (FL-2). The flyout can't call `save_settings` (main-only: it can rewrite every
+/// field); this takes only the flyout's fields, each optional, and refuses an unknown button id or icon size.
+fn flyout_layout(cur: &Config, buttons: Option<BTreeMap<String, bool>>, icon_size: Option<u32>, media: Option<bool>) -> Result<Config, String> {
+    let mut new = cur.clone();
+    if let Some(b) = buttons {
+        if !b.keys().all(|k| config::FLYOUT_BUTTONS.contains(&k.as_str())) {
+            return Err("Not saved: unknown header button".into());
+        }
+        new.flyout_buttons = b;
+    }
+    if let Some(n) = icon_size {
+        if !matches!(n, 16 | 20 | 24) {
+            return Err("Not saved: icon size must be 16, 20 or 24".into());
+        }
+        new.flyout_icon_size = n;
+    }
+    if let Some(m) = media {
+        new.flyout_media = m;
+    }
+    Ok(new)
+}
+
+#[tauri::command]
+fn flyout_layout_save(app: AppHandle, st: State<AppState>, buttons: Option<BTreeMap<String, bool>>, icon_size: Option<u32>, media: Option<bool>) -> Result<Settings, String> {
+    {
+        let mut cur = st.config.lock().unwrap(); // same read-modify-write as save_settings: no lost update
+        let new = flyout_layout(&cur, buttons, icon_size, media)?;
+        config::save(&new)?;
+        *cur = new;
+    }
+    settings_changed(&app);
+    Ok(settings(&app))
+}
+
 #[tauri::command]
 fn open_main(app: AppHandle, view: Option<String>) {
     open_main_view(&app, view.as_deref());
@@ -701,6 +735,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
+            flyout_layout_save,
             open_main,
             hide_flyout,
             paste_session,
@@ -1019,5 +1054,19 @@ mod tests {
         // Flyout header settings: a size it doesn't know reads as Medium.
         let m = apply_patch(&cur, &patch(serde_json::json!({ "flyout_buttons": { "open": false }, "flyout_icon_size": 17, "flyout_media": false }))).unwrap();
         assert_eq!((m.flyout_buttons.get("open"), m.flyout_icon_size, m.flyout_media), (Some(&false), 20, false));
+    }
+
+    /// The flyout's narrow save: its three fields only, known button ids and sizes only, nothing else touched.
+    #[test]
+    fn flyout_layout_takes_only_its_fields() {
+        let cur = Config { theme: "bold".into(), ..Config::default() };
+        let b = BTreeMap::from([("edit".to_string(), true), ("open".to_string(), true), ("ocr".to_string(), false)]);
+        let m = flyout_layout(&cur, Some(b.clone()), Some(24), Some(true)).unwrap();
+        assert_eq!((&m.flyout_buttons, m.flyout_icon_size, m.flyout_media, m.theme.as_str()), (&b, 24, true, "bold"));
+        let m = flyout_layout(&cur, None, Some(16), None).unwrap();
+        assert_eq!((m.flyout_icon_size, m.flyout_buttons.len(), m.flyout_media), (16, 0, cur.flyout_media), "only the given field");
+        assert!(flyout_layout(&cur, Some(BTreeMap::from([("hotkey".to_string(), true)])), None, None).is_err(), "unknown button");
+        assert!(flyout_layout(&cur, None, Some(17), None).is_err(), "unknown size");
+        assert!(flyout_layout(&cur, None, Some(0), Some(true)).is_err(), "nothing applied when one field is refused");
     }
 }

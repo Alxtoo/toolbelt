@@ -23,15 +23,19 @@ pub struct Config {
     /// The Overview's cards, in order (see `overview`). A disabled module's card never shows, whatever this says.
     #[serde(deserialize_with = "overview")]
     pub overview: Vec<OverviewItem>,
-    /// Flyout header buttons ("ocr", "colors", "awake", "settings", "open") -> shown. Missing entries count as shown; a
-    /// disabled module's button never shows, whatever this says.
+    /// Flyout header buttons (`FLYOUT_BUTTONS`) -> shown. A missing entry counts as shown, except "open" (Open Toolbelt,
+    /// off by default since the Edit button took its place); a disabled module's button never shows, whatever this says.
     pub flyout_buttons: BTreeMap<String, bool>,
     /// Flyout header icon size in px: 16, 20 or 24 (anything else reads as 20).
     #[serde(deserialize_with = "icon_size")]
     pub flyout_icon_size: u32,
-    /// The "Now playing" card in the flyout (the media module must be on too).
+    /// The "Now playing" card in the flyout (the media module must be on too). Off by default: the island expands into
+    /// the track's card on hover instead.
     pub flyout_media: bool,
 }
+
+/// The flyout header's buttons, the only keys `flyout_buttons` may hold when the flyout saves it (`flyout_layout_save`).
+pub const FLYOUT_BUTTONS: [&str; 6] = ["ocr", "colors", "awake", "settings", "edit", "open"];
 
 fn icon_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     let n = u32::deserialize(d)?;
@@ -96,7 +100,7 @@ impl Default for Config {
             overview: default_overview(),
             flyout_buttons: BTreeMap::new(),
             flyout_icon_size: 20,
-            flyout_media: true,
+            flyout_media: false,
         }
     }
 }
@@ -403,8 +407,8 @@ mod tests {
     #[test]
     fn flyout_header_defaults_for_an_older_config() {
         let old: Config = toml::from_str("history_limit = 10\ntheme = \"bold\"\n\n[modules]\nmail = false\n").unwrap();
-        assert!(old.flyout_buttons.is_empty(), "every header button shown");
-        assert_eq!((old.flyout_icon_size, old.flyout_media), (20, true));
+        assert!(old.flyout_buttons.is_empty(), "default header buttons");
+        assert_eq!((old.flyout_icon_size, old.flyout_media), (20, false));
         assert_eq!((old.history_limit, old.theme.as_str(), old.enabled("mail")), (10, "bold", false), "the rest still loads");
         let c: Config = toml::from_str("flyout_icon_size = 24\nflyout_media = false\n\n[flyout_buttons]\nocr = false\n").unwrap();
         assert_eq!((c.flyout_icon_size, c.flyout_media, c.flyout_buttons.get("ocr")), (24, false, Some(&false)));

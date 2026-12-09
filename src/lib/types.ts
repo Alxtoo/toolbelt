@@ -13,7 +13,7 @@ export interface Settings {
   mode: 'system' | 'light' | 'dark';
   /** Overview cards in order (src/lib/layout.ts). */
   overview: OverviewItem[];
-  /** Flyout header buttons (ocr, colors, awake, settings, open) -> shown; missing = shown. */
+  /** Flyout header buttons (HEADER_BUTTONS) -> shown; see `headerButton` for a missing entry. */
   flyout_buttons: Record<string, boolean>;
   /** Flyout header icon size in px. */
   flyout_icon_size: 16 | 20 | 24;
@@ -38,6 +38,23 @@ export function applyLook(s: Settings) {
 }
 
 export const enabled = (s: Settings | null, id: string) => s?.modules[id] ?? true;
+
+/** Flyout header buttons (FL-2): id, label, and the module that must be on for it (null: always available). */
+export const HEADER_BUTTONS = [
+  ['ocr', 'Copy text from screen', 'ocr'],
+  ['colors', 'Pick a color', 'colors'],
+  ['awake', 'Keep awake', 'awake'],
+  ['settings', 'Settings', null],
+  ['edit', 'Edit flyout', null],
+  ['open', 'Open Toolbelt', null],
+] as const;
+export const ICON_SIZES = [
+  [16, 'Small'],
+  [20, 'Medium'],
+  [24, 'Large'],
+] as const;
+/** A header button is switched on: a missing entry is on, except Open Toolbelt (off by default since Edit took its place). */
+export const headerButton = (s: Settings | null, id: string) => s?.flyout_buttons?.[id] ?? id !== 'open';
 
 export function relTime(ms: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - ms) / 1000));

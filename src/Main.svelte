@@ -5,6 +5,7 @@
   import Icon from './lib/Icon.svelte';
   import TitleBar from './lib/TitleBar.svelte';
   import { load, save } from './lib/persist';
+  import { showTab } from './lib/settingsTab.svelte';
   import { enabled, type Settings as S } from './lib/types';
   import { modules } from './modules';
   import Overview from './Overview.svelte';
@@ -23,7 +24,10 @@
     load();
     const uns = [
       listen<string>('navigate', (e) => {
-        view = e.payload;
+        // "settings:<tab>" opens that Settings sub-section.
+        const [v, tab] = e.payload.split(':');
+        if (tab) showTab(tab);
+        view = v;
         load();
       }),
       listen<S>('settings-changed', (e) => (settings = e.payload)), // e.g. the Overview's layout, saved from Overview

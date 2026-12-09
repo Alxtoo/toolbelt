@@ -38,7 +38,7 @@
         <span class="ellipsis">{s.error_message || 'Gmail is not set up.'}</span>
       {/if}
       <span class="grow"></span>
-      <button class="link" onclick={() => invoke('open_main', { view: 'settings' })}>Settings</button>
+      <button class="link" onclick={() => invoke('open_main', { view: 'settings:gmail' })}>Settings</button>
     </div>
     <p class="muted hint">Codes from new mail are copied automatically and kept in memory for 10 minutes. They are never saved.</p>
 

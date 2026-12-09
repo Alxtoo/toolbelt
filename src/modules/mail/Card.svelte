@@ -49,7 +49,7 @@
       <div class="bar"><span style:width="{remaining(latest, now) * 100}%"></span></div>
     {:else if error || !s.configured}
       <span class="msg ellipsis" title={s.error_message}>{error ? s.error_message || 'Gmail connection error' : 'Gmail not set up'}</span>
-      <button class="link" onclick={() => invoke('open_main', { view: 'settings' })}>Open settings</button>
+      <button class="link" onclick={() => invoke('open_main', { view: 'settings:gmail' })}>Open settings</button>
     {:else}
       <span class="none">No code</span>
       <span class="meta ellipsis" class:shimmer={s.state === 'connecting'}>{s.state === 'connected' ? 'Waiting for mail' : s.state === 'connecting' ? 'Connecting…' : 'Gmail codes off'}</span>
