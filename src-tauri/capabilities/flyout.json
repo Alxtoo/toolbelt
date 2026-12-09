@@ -33,6 +33,8 @@
     "allow-awake-set",
     "allow-ocr-start",
     "allow-color-start",
+    "allow-convert-history",
+    "allow-convert-record",
     "allow-log-frontend-error"
   ]
 }

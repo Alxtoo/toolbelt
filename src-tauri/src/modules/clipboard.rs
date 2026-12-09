@@ -6,7 +6,7 @@ mod win;
 pub use crypt::Keys;
 #[cfg(test)]
 pub(crate) use crypt::test_keys;
-pub use win::{clear_if_ours, resume_private, shutdown_private, write, write_private, PrivateWrite};
+pub use win::{clear_if_ours, resume_private, shutdown_private, superseded, write, write_private, PrivateWrite};
 
 use crate::{logln, AppState, Db};
 use rusqlite::types::ValueRef;
@@ -51,7 +51,10 @@ const V_SEALED: i64 = 1;
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         &format!(
-            "PRAGMA foreign_keys = ON;
+            // CB-5: freed pages and cells are zeroed on this connection from now on (the table rebuild, sealing old
+            // rows, deleted clips), so no plaintext lingers in the free list.
+            "PRAGMA secure_delete = ON;
+             PRAGMA foreign_keys = ON;
              {CLIPS}
              CREATE INDEX IF NOT EXISTS clips_created ON clips(created_at);
              CREATE TABLE IF NOT EXISTS collections(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -195,6 +198,16 @@ fn prune(conn: &Connection, limit: u32) -> rusqlite::Result<usize> {
 /// they were. A row that can't be read as plaintext is left alone (shown as unreadable). Returns (sealed, skipped).
 pub fn encrypt_legacy(conn: &Connection, keys: &Keys) -> Result<(usize, usize), String> {
     encrypt_legacy_until(conn, keys, usize::MAX)
+}
+
+/// `encrypt_legacy` on the live database, then (when it sealed anything) VACUUM once and truncate a WAL, so no copy of
+/// the old plaintext stays in the file (the rebuild and the updates freed pages that held it).
+fn seal_legacy(conn: &Connection, keys: &Keys) -> Result<(usize, usize), String> {
+    let r = encrypt_legacy(conn, keys)?;
+    if r.0 > 0 {
+        conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").map_err(|e| format!("sealed, but compacting failed: {e}"))?;
+    }
+    Ok(r)
 }
 
 /// `crash_after`: tests simulate an interruption after that many rows.
@@ -343,7 +356,7 @@ pub fn setup(app: &AppHandle) {
         // In place only once this start's backup is safe (BK-1): the backup still has the plaintext rows.
         let backed_up = app.try_state::<crate::backup::Startup>().is_some_and(|s| s.0.ok());
         if legacy > 0 && keys.ready() && backed_up {
-            match encrypt_legacy(&conn, &keys) {
+            match seal_legacy(&conn, &keys) {
                 Ok((n, skipped)) => logln!("clipboard: encrypted {n} item(s) from before 0.6, {skipped} unreadable left as they are"),
                 Err(err) => logln!("clipboard: encrypting old items failed, will retry next start: {err}"),
             }
@@ -436,19 +449,20 @@ pub fn clip_pin(app: AppHandle, db: State<Db>, id: i64, pinned: bool) -> R<()> {
 #[tauri::command]
 pub fn clip_copy(db: State<Db>, keys: State<Keys>, id: i64) -> R<()> {
     let cap = load(&db.0.lock().unwrap(), &keys, id)?;
-    win::write(&cap)
+    win::write(&cap).map(drop)
 }
 
 /// Flyout: put the item on the clipboard, hide the flyout, refocus the previous window, Ctrl+V.
 /// H2: Ctrl+V only once that window is in the foreground again and the clipboard still holds this item (checked
 /// right before sending); otherwise nothing is sent, a toast says why, and the item stays on the clipboard.
+/// `session` is the flyout session (the `flyout-shown` payload) the click came from: the target is claimed at entry,
+/// once, and only while that session is still open, so a delayed call can't paste into an older or newer target.
 #[tauri::command]
-pub async fn clip_paste(app: AppHandle, id: i64) -> R<()> {
+pub async fn clip_paste(app: AppHandle, id: i64, session: u64) -> R<()> {
+    let target = app.state::<AppState>().paste.lock().unwrap().claim(session);
     let cap = load(&app.state::<Db>().0.lock().unwrap(), &app.state::<Keys>(), id)?;
-    win::write(&cap)?;
-    let ours = win::our_sequence();
+    let ours = win::write(&cap)?;
     crate::hide_flyout_now(&app);
-    let target = app.state::<AppState>().prev_foreground.load(std::sync::atomic::Ordering::SeqCst);
     if target != 0 {
         win::focus(target);
         for _ in 0..30 {
@@ -618,7 +632,8 @@ mod tests {
         let second = win::write_private("TB-TEST-222222", &|| true).unwrap();
         assert_eq!(win::clear_if_ours(&first), Ok(false), "an older code's expiry leaves a newer write alone");
         assert_eq!(win::read_text().as_deref(), Some("TB-TEST-222222"));
-        win::write(&Captured::Text { text: "TB-TEST user copy".into(), html: None }).unwrap();
+        let seq = win::write(&Captured::Text { text: "TB-TEST user copy".into(), html: None }).unwrap();
+        assert_eq!(seq, win::sequence(), "H2: the sequence sampled inside write is the one seen after closing");
         assert_eq!(win::clear_if_ours(&second), Ok(false), "a later copy is never wiped");
         assert_eq!(win::read_text().as_deref(), Some("TB-TEST user copy"));
         assert!(win::write_private("TB-TEST-999999", &|| false).is_err(), "a forgotten session writes nothing");
@@ -765,12 +780,11 @@ mod tests {
     #[test]
     fn paste_guard_decisions() {
         use win::{paste_guard, PasteBlock::*};
-        assert_eq!(paste_guard(42, 42, Some(7), 7), Ok(()));
-        assert_eq!(paste_guard(0, 42, Some(7), 7), Err(NoTarget), "flyout opened over Toolbelt itself");
-        assert_eq!(paste_guard(0, 0, Some(7), 7), Err(NoTarget));
-        assert_eq!(paste_guard(42, 43, Some(7), 7), Err(NotFocused), "focus didn't come back");
-        assert_eq!(paste_guard(42, 42, Some(7), 8), Err(ClipboardChanged), "a mail code was copied meanwhile");
-        assert_eq!(paste_guard(42, 42, None, 7), Err(ClipboardChanged), "our write was never confirmed");
+        assert_eq!(paste_guard(42, 42, 7, 7), Ok(()));
+        assert_eq!(paste_guard(0, 42, 7, 7), Err(NoTarget), "flyout opened over Toolbelt itself, or session over");
+        assert_eq!(paste_guard(0, 0, 7, 7), Err(NoTarget));
+        assert_eq!(paste_guard(42, 43, 7, 7), Err(NotFocused), "focus didn't come back");
+        assert_eq!(paste_guard(42, 42, 7, 8), Err(ClipboardChanged), "a mail code was copied meanwhile");
     }
 
     /// M5 caps (checked on headers before copying) and L1 standalone formats.
@@ -856,6 +870,35 @@ mod tests {
         assert_eq!(store(&c, &k, &text("old newest"), 100, 9).unwrap(), 5);
         assert_eq!(count(&c), 5);
         assert_eq!(encrypt_legacy(&c, &k).unwrap(), (0, 1), "idempotent");
+    }
+
+    /// CB5-01: after the rebuild and sealing, the database file (and journal/WAL) holds none of the old plaintext.
+    #[test]
+    fn no_plaintext_left_in_the_file() {
+        let d = crate::log::test_dir("cb5-file");
+        let path = d.join("toolbelt.db");
+        let secret = "LEGACY-PLAIN-5521";
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(&format!(
+                "CREATE TABLE clips(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, html TEXT, data BLOB,
+                                    pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+                 INSERT INTO clips(kind, text, html, created_at) VALUES ('html', '{secret} {pad}', '<b>{secret}</b>', 1);",
+                pad = "x".repeat(3000)
+            ))
+            .unwrap();
+        }
+        let c = Connection::open(&path).unwrap();
+        migrate(&c).unwrap();
+        let k = crypt::test_keys(&c);
+        assert_eq!(seal_legacy(&c, &k).unwrap(), (1, 0));
+        assert_eq!(list(&c, &k, "", "recent").unwrap()[0].text.get(..secret.len()), Some(secret), "still readable");
+        drop(c);
+        for f in std::fs::read_dir(&d).unwrap().flatten() {
+            let bytes = std::fs::read(f.path()).unwrap();
+            assert!(!has(&bytes, secret), "plaintext left in {:?}", f.file_name());
+        }
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// Wrong key, tampered data, unknown format: shown as unreadable, never misread, never deleted, never a crash.

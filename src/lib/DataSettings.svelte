@@ -62,7 +62,7 @@
       <li>In <code>%APPDATA%\Toolbelt</code>, rename <code>toolbelt.db</code> (keep it until you're sure), then copy a file from <code>backups</code> (or an export's <code>toolbelt.db</code>) there and name it <code>toolbelt.db</code>.</li>
       <li>Start Toolbelt.</li>
     </ol>
-    <p class="hint">Backups are made at each start after an update, otherwise at most once a day; the 7 newest are kept. Images aren't in them: they stay in the <code>images</code> folder. Clipboard history in a backup stays encrypted for this Windows account.</p>
+    <p class="hint">Backups are made at each start after an update, otherwise at most once a day; the 7 newest are kept. Images aren't in them: they stay in the <code>images</code> folder. Clipboard history in a backup stays encrypted for this Windows account, except in a backup with <code>plaintext</code> in its name: taken before clipboard items from Toolbelt 0.5 or earlier were encrypted, it holds those items as plain text. Delete it once you don't need it (the rotation removes it once seven newer backups exist).</p>
   </details>
 </section>
 

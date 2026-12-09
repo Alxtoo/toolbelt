@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 const README: &str = "Toolbelt data export
 
@@ -81,16 +81,11 @@ fn rows<T>(conn: &Connection, sql: &str, f: impl FnMut(&rusqlite::Row) -> rusqli
     r.collect()
 }
 
-/// Snapshot to `dir/toolbelt.db` and the human-readable data, in one go under the caller's database lock.
-fn read_db(conn: &Connection, keys: &Keys, dir: &Path, include_clips: bool) -> Result<Read, String> {
+/// Snapshot to `snap` (in the private staging folder) and the human-readable data, in one go under the caller's
+/// database lock.
+fn read_db(conn: &Connection, keys: &Keys, snap: &Path, include_clips: bool) -> Result<Read, String> {
     let e = |e: rusqlite::Error| e.to_string();
-    backup::snapshot(conn, &dir.join("toolbelt.db"))?;
-    if !include_clips {
-        // Unticked means no clipboard history in the export at all, not even encrypted; VACUUM drops the freed pages.
-        Connection::open(dir.join("toolbelt.db"))
-            .and_then(|c| c.execute_batch("DELETE FROM collection_items; DELETE FROM clips; VACUUM;"))
-            .map_err(e)?;
-    }
+    backup::snapshot(conn, snap)?;
     let mut notes = Vec::new();
     let scratch: Option<String> = rows(conn, "SELECT text FROM scratch WHERE id = 1", |r| r.get(0)).map_err(e)?.pop();
     if let Some(t) = scratch.filter(|t| !t.trim().is_empty()) {
@@ -132,16 +127,39 @@ fn read_db(conn: &Connection, keys: &Keys, dir: &Path, include_clips: bool) -> R
     Ok(Read { notes, colors: json!({ "saved": saved, "history": history }), convert: Value::Array(convert), clips })
 }
 
+/// DT1-01: makes the exported database from the staged snapshot. Unticked: no clipboard history at all, not even
+/// encrypted. Ticked: rows stay sealed; plaintext rows from before 0.6 (their migration still pending) are sealed here
+/// and any that can't be are left out, so the export's database never holds clipboard plaintext. Checked, then written
+/// to `dest` with VACUUM INTO (no freed page carries a removed row) and checked again by `backup::snapshot`.
+fn filter_snapshot(staged: &Path, keys: &Keys, include_clips: bool, dest: &Path) -> Result<(), String> {
+    let e = |e: rusqlite::Error| e.to_string();
+    let c = Connection::open(staged).map_err(e)?;
+    let left = if include_clips {
+        let _ = clipboard::encrypt_legacy(&c, keys); // all or nothing; without a key nothing is sealed
+        c.execute_batch("DELETE FROM clips WHERE v = 0; DELETE FROM collection_items WHERE clip_id NOT IN (SELECT id FROM clips);").map_err(e)?;
+        "SELECT count(*) FROM clips WHERE v = 0"
+    } else {
+        c.execute_batch("DELETE FROM collection_items; DELETE FROM clips;").map_err(e)?;
+        "SELECT count(*) FROM clips"
+    };
+    if c.query_row(left, [], |r| r.get::<_, i64>(0)).map_err(e)? != 0 {
+        return Err("the database copy still holds clipboard items it must not".into());
+    }
+    backup::snapshot(&c, dest)
+}
+
 /// Where the export reads from; `db` is locked only while reading (a long export doesn't freeze the app).
 pub struct Sources<'a> {
     pub db: &'a std::sync::Mutex<Connection>,
     pub keys: &'a Keys,
     pub config: &'a Path,
     pub images: &'a Path,
+    /// Private folder (in the data folder) where the database copy is filtered before anything reaches the destination.
+    pub staging: &'a Path,
 }
 
 /// Exports into a new folder `Toolbelt export <stamp>` in `parent` (built as `….partial`, renamed when complete;
-/// removed on failure: we created it, so nothing of the user's is in it).
+/// removed on failure: we created it, so nothing of the user's is in it). The staging folder is removed either way.
 pub fn export(src: &Sources, parent: &Path, include_clips: bool, now: u64) -> Result<Summary, String> {
     let name = format!("Toolbelt export {}", crate::log::stamp(now));
     let fin = parent.join(&name);
@@ -149,17 +167,24 @@ pub fn export(src: &Sources, parent: &Path, include_clips: bool, now: u64) -> Re
     if fin.exists() {
         return Err("An export with that name already exists: try again in a second".into());
     }
-    std::fs::create_dir(&work).map_err(io("can't create the export folder"))?;
-    let r = export_into(src, &work, &fin, include_clips);
-    if r.is_err() {
-        let _ = std::fs::remove_dir_all(&work);
-    }
+    let stage = src.staging.join(&name);
+    std::fs::create_dir_all(src.staging).and_then(|_| std::fs::create_dir(&stage)).map_err(io("can't create the staging folder"))?;
+    let r = std::fs::create_dir(&work).map_err(io("can't create the export folder")).and_then(|_| {
+        let r = export_into(src, &stage, &work, &fin, include_clips);
+        if r.is_err() {
+            let _ = std::fs::remove_dir_all(&work);
+        }
+        r
+    });
+    let _ = std::fs::remove_dir_all(&stage);
     r
 }
 
-fn export_into(src: &Sources, work: &Path, fin: &Path, include_clips: bool) -> Result<Summary, String> {
+fn export_into(src: &Sources, stage: &Path, work: &Path, fin: &Path, include_clips: bool) -> Result<Summary, String> {
     let mut sum = Summary::default();
-    let data = read_db(&src.db.lock().unwrap(), src.keys, &work, include_clips)?;
+    let snap = stage.join("toolbelt.db");
+    let data = read_db(&src.db.lock().unwrap(), src.keys, &snap, include_clips)?;
+    filter_snapshot(&snap, src.keys, include_clips, &work.join("toolbelt.db"))?;
 
     if src.config.exists() {
         std::fs::copy(src.config, work.join("config.toml")).map_err(io("config.toml"))?;
@@ -248,8 +273,30 @@ pub fn data_info(app: AppHandle) -> DataInfo {
 }
 
 /// Exports to a folder picked in a native dialog (run in Rust: the webview never names a path). None if cancelled.
+/// DT1-02: with the clipboard history, Rust first asks in a native dialog, before anything is written.
 #[tauri::command]
 pub async fn data_export(app: AppHandle, include_clipboard: bool) -> Result<Option<Summary>, String> {
+    if include_clipboard {
+        let mut m = app
+            .dialog()
+            .message(
+                "The export will contain your clipboard history decrypted, as plain text (clipboard.json and clipboard-images). \
+                 Anyone who can open the export folder can read it.\n\nExport the clipboard history as plain text?",
+            )
+            .title("Export clipboard history?")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("Export as plain text".into(), "Cancel".into()));
+        if let Some(w) = app.get_webview_window("main") {
+            m = m.parent(&w);
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        m.show(move |yes| {
+            let _ = tx.send(yes);
+        });
+        if !rx.await.unwrap_or(false) {
+            return Ok(None);
+        }
+    }
     let mut d = app.dialog().file().set_title("Export Toolbelt data to…");
     if let Some(w) = app.get_webview_window("main") {
         d = d.set_parent(&w);
@@ -260,7 +307,8 @@ pub async fn data_export(app: AppHandle, include_clipboard: bool) -> Result<Opti
     });
     let Some(parent) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else { return Ok(None) };
     let db = app.state::<Db>();
-    let src = Sources { db: &db.0, keys: &app.state::<Keys>(), config: &config::data_dir().join("config.toml"), images: &images::dir() };
+    let staging = config::data_dir().join("export-staging");
+    let src = Sources { db: &db.0, keys: &app.state::<Keys>(), config: &config::data_dir().join("config.toml"), images: &images::dir(), staging: &staging };
     let r = export(&src, &parent, include_clipboard, crate::log::now_secs());
     match &r {
         Ok(s) => logln!("export: done ({} notes, {} images, {} clips, {} images skipped)", s.notes, s.images, s.clips, s.skipped_images),
@@ -285,16 +333,32 @@ pub fn data_open(what: String) -> Result<(), String> {
     if r.0 as isize > 32 { Ok(()) } else { Err("Couldn't open the folder.".into()) }
 }
 
-/// Frontend uncaught errors (LG-1): only the error's type and where it happened (script:line:col) are logged,
-/// never its message, which can quote user content.
+/// Frontend uncaught errors (LG-1): never the message (it can quote user content), and nothing the page chose freely:
+/// a fixed error category and a bundled script's name with line:col (`known`: the app ships that file).
 #[tauri::command]
-pub fn log_frontend_error(kind: String, at: String) {
-    logln!("frontend: {} at {}", frontend_field(&kind, 40, b"_$"), frontend_field(&at, 160, b"._-/:"));
+pub fn log_frontend_error(app: AppHandle, kind: String, at: String) {
+    log_frontend(&kind, &at, |f| app.asset_resolver().get(f.to_string()).is_some());
 }
 
-fn frontend_field(s: &str, max: usize, extra: &[u8]) -> String {
-    let ok = !s.is_empty() && s.len() <= max && s.bytes().all(|c| c.is_ascii_alphanumeric() || extra.contains(&c));
-    if ok { s.to_string() } else { "?".into() }
+pub(crate) fn log_frontend(kind: &str, at: &str, known: impl Fn(&str) -> bool) {
+    logln!("frontend: {} at {}", frontend_kind(kind), frontend_at(at, known));
+}
+
+/// JavaScript's own error constructors; anything else is logged as "Error".
+const JS_ERRORS: [&str; 9] = ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError", "AggregateError", "DOMException"];
+
+fn frontend_kind(kind: &str) -> &'static str {
+    JS_ERRORS.into_iter().find(|&k| k == kind).unwrap_or("Error")
+}
+
+/// `assets/<name>.js:<line>:<col>` for a script the app ships, else "unknown".
+fn frontend_at(at: &str, known: impl Fn(&str) -> bool) -> String {
+    let mut p = at.rsplitn(3, ':');
+    let (col, line, file) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
+    let num = |s: &str| (1..=7).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit());
+    let name = file.strip_prefix("assets/").and_then(|f| f.strip_suffix(".js")).unwrap_or("");
+    let file_ok = (1..=80).contains(&name.len()) && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c));
+    if num(line) && num(col) && file_ok && known(file) { format!("{file}:{line}:{col}") } else { "unknown".into() }
 }
 
 #[cfg(test)]
@@ -356,7 +420,8 @@ mod tests {
         let (db, keys, cfg, img) = setup(&d);
         let out = d.join("out");
         std::fs::create_dir(&out).unwrap();
-        let src = Sources { db: &db, keys: &keys, config: &cfg, images: &img };
+        let staging = d.join("staging");
+        let src = Sources { db: &db, keys: &keys, config: &cfg, images: &img, staging: &staging };
         let s = export(&src, &out, false, 1_796_657_445).unwrap();
         let root = out.join("Toolbelt export 20261207-153045");
         assert_eq!(s.path, root.display().to_string());
@@ -388,6 +453,7 @@ mod tests {
         assert_eq!(snap.query_row("SELECT count(*) FROM notes", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
         assert_eq!(snap.query_row("SELECT count(*) FROM clips", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "not even encrypted clips");
         assert!(export(&src, &out, false, 1_796_657_445).is_err(), "never writes into an existing export");
+        assert_eq!(std::fs::read_dir(&staging).unwrap().count(), 0, "staging cleaned up");
 
         // Opted in: decrypted clipboard history with its images.
         let s = export(&src, &out, true, 1_796_657_446).unwrap();
@@ -398,6 +464,9 @@ mod tests {
         assert_eq!(clips[1]["collections"][0], "Work");
         assert_eq!(clips[0]["image"], "clipboard-images/2.png");
         assert_eq!(std::fs::read(root.join("clipboard-images/2.png")).unwrap(), [7, 7, 7]);
+        let sealed = Connection::open(root.join("toolbelt.db")).unwrap().query_row("SELECT count(*) FROM clips WHERE v = 1", [], |r| r.get::<_, i64>(0));
+        assert_eq!(sealed.unwrap(), 2, "kept, sealed");
+        assert!(contains(&root, "CLIP-SECRET-7731") == ["clipboard.json"], "plaintext only in the decrypted file");
 
         // A failure part-way removes its own unfinished folder and nothing else.
         let blocked = d.join("blocked");
@@ -406,15 +475,48 @@ mod tests {
         db.lock().unwrap().execute_batch("DROP TABLE convert_history").unwrap();
         assert!(export(&bad, &blocked, false, 1_796_657_447).is_err());
         assert_eq!(std::fs::read_dir(&blocked).unwrap().count(), 0, "no .partial left behind");
+        assert_eq!(std::fs::read_dir(&staging).unwrap().count(), 0, "staging cleaned up after a failure too");
         drop((snap, db));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// DT1-01: old plaintext rows (migration still pending) are sealed in the staged copy, or left out without a key;
+    /// the export's database never holds clipboard plaintext, and nothing unfiltered reaches the destination.
+    #[test]
+    fn export_db_never_holds_clipboard_plaintext() {
+        let d = test_dir("export-legacy");
+        let (db, keys, cfg, img) = setup(&d);
+        db.lock().unwrap().execute("INSERT INTO clips(kind, text, v, created_at) VALUES ('text', 'LEGACY-PLAIN-8812', 0, 3)", []).unwrap();
+        let staging = d.join("staging");
+        let out = d.join("out");
+        std::fs::create_dir(&out).unwrap();
+        let none = Keys::none();
+        for (keys, n, t) in [(&keys, 3, 1_796_657_445), (&none, 2, 1_796_657_446)] {
+            let src = Sources { db: &db, keys, config: &cfg, images: &img, staging: &staging };
+            let root = PathBuf::from(export(&src, &out, true, t).unwrap().path);
+            let snap = Connection::open(root.join("toolbelt.db")).unwrap();
+            let count = |sql: &str| snap.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+            assert_eq!((count("SELECT count(*) FROM clips"), count("SELECT count(*) FROM clips WHERE v = 0")), (n, 0));
+            drop(snap);
+            assert_eq!(contains(&root, "LEGACY-PLAIN-8812"), ["clipboard.json"], "only in the decrypted file");
+        }
+        assert!(contains(&out, "LEGACY-PLAIN-8812").iter().all(|f| f.ends_with("clipboard.json")));
+        let live = db.lock().unwrap().query_row("SELECT v FROM clips WHERE text = 'LEGACY-PLAIN-8812'", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(live, 0, "the live database isn't touched by an export");
+        drop(db);
         std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
     fn frontend_fields_are_checked() {
-        assert_eq!(frontend_field("TypeError", 40, b"_$"), "TypeError");
-        assert_eq!(frontend_field("assets/index-B1x.js:12:345", 160, b"._-/:"), "assets/index-B1x.js:12:345");
-        assert_eq!(frontend_field("my secret note", 40, b"_$"), "?");
-        assert_eq!(frontend_field("", 40, b"_$"), "?");
+        assert_eq!(frontend_kind("TypeError"), "TypeError");
+        assert_eq!(frontend_kind("Hunter2"), "Error", "free text, even if it looks like a name");
+        assert_eq!(frontend_kind("string"), "Error");
+        let known = |f: &str| f == "assets/index-B1x.js";
+        assert_eq!(frontend_at("assets/index-B1x.js:12:345", known), "assets/index-B1x.js:12:345");
+        for bad in ["assets/Hunter2-abc.js:1:2", "assets/index-B1x.js:12", "assets/index-B1x.js:x:1", "my secret note", "", "?:1:1",
+                    "assets/index-B1x.js:1:12345678", r"C:\Users\x\assets/index-B1x.js:1:2", "assets/../index-B1x.js:1:2"] {
+            assert_eq!(frontend_at(bad, known), "unknown", "{bad}");
+        }
     }
 }
