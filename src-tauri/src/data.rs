@@ -333,16 +333,32 @@ pub fn data_open(what: String) -> Result<(), String> {
     if r.0 as isize > 32 { Ok(()) } else { Err("Couldn't open the folder.".into()) }
 }
 
-/// Frontend uncaught errors (LG-1): only the error's type and where it happened (script:line:col) are logged,
-/// never its message, which can quote user content.
+/// Frontend uncaught errors (LG-1): never the message (it can quote user content), and nothing the page chose freely:
+/// a fixed error category and a bundled script's name with line:col (`known`: the app ships that file).
 #[tauri::command]
-pub fn log_frontend_error(kind: String, at: String) {
-    logln!("frontend: {} at {}", frontend_field(&kind, 40, b"_$"), frontend_field(&at, 160, b"._-/:"));
+pub fn log_frontend_error(app: AppHandle, kind: String, at: String) {
+    log_frontend(&kind, &at, |f| app.asset_resolver().get(f.to_string()).is_some());
 }
 
-fn frontend_field(s: &str, max: usize, extra: &[u8]) -> String {
-    let ok = !s.is_empty() && s.len() <= max && s.bytes().all(|c| c.is_ascii_alphanumeric() || extra.contains(&c));
-    if ok { s.to_string() } else { "?".into() }
+pub(crate) fn log_frontend(kind: &str, at: &str, known: impl Fn(&str) -> bool) {
+    logln!("frontend: {} at {}", frontend_kind(kind), frontend_at(at, known));
+}
+
+/// JavaScript's own error constructors; anything else is logged as "Error".
+const JS_ERRORS: [&str; 9] = ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError", "AggregateError", "DOMException"];
+
+fn frontend_kind(kind: &str) -> &'static str {
+    JS_ERRORS.into_iter().find(|&k| k == kind).unwrap_or("Error")
+}
+
+/// `assets/<name>.js:<line>:<col>` for a script the app ships, else "unknown".
+fn frontend_at(at: &str, known: impl Fn(&str) -> bool) -> String {
+    let mut p = at.rsplitn(3, ':');
+    let (col, line, file) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
+    let num = |s: &str| (1..=7).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit());
+    let name = file.strip_prefix("assets/").and_then(|f| f.strip_suffix(".js")).unwrap_or("");
+    let file_ok = (1..=80).contains(&name.len()) && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c));
+    if num(line) && num(col) && file_ok && known(file) { format!("{file}:{line}:{col}") } else { "unknown".into() }
 }
 
 #[cfg(test)]
@@ -493,9 +509,14 @@ mod tests {
 
     #[test]
     fn frontend_fields_are_checked() {
-        assert_eq!(frontend_field("TypeError", 40, b"_$"), "TypeError");
-        assert_eq!(frontend_field("assets/index-B1x.js:12:345", 160, b"._-/:"), "assets/index-B1x.js:12:345");
-        assert_eq!(frontend_field("my secret note", 40, b"_$"), "?");
-        assert_eq!(frontend_field("", 40, b"_$"), "?");
+        assert_eq!(frontend_kind("TypeError"), "TypeError");
+        assert_eq!(frontend_kind("Hunter2"), "Error", "free text, even if it looks like a name");
+        assert_eq!(frontend_kind("string"), "Error");
+        let known = |f: &str| f == "assets/index-B1x.js";
+        assert_eq!(frontend_at("assets/index-B1x.js:12:345", known), "assets/index-B1x.js:12:345");
+        for bad in ["assets/Hunter2-abc.js:1:2", "assets/index-B1x.js:12", "assets/index-B1x.js:x:1", "my secret note", "", "?:1:1",
+                    "assets/index-B1x.js:1:12345678", r"C:\Users\x\assets/index-B1x.js:1:2", "assets/../index-B1x.js:1:2"] {
+            assert_eq!(frontend_at(bad, known), "unknown", "{bad}");
+        }
     }
 }

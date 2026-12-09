@@ -283,6 +283,13 @@ fn check_hotkeys(hs: &[Hotkey]) -> FieldErrors {
     errs
 }
 
+/// LG1-01: the field only; the message quotes the hotkey string from config.toml.
+pub(crate) fn log_hotkey_errors(errs: &FieldErrors) {
+    for f in errs.keys() {
+        crate::logln!("hotkeys: {f} not registered (see Settings)");
+    }
+}
+
 /// Startup: registers every valid hotkey; failures stay visible in Settings (AppState::hotkey_errors).
 fn register_hotkeys(app: &AppHandle, c: &Config) -> FieldErrors {
     let hs = hotkeys(c);
@@ -724,9 +731,7 @@ pub fn run() {
             tray::setup(app.handle());
             let cfg = app.state::<AppState>().config.lock().unwrap().clone();
             let errs = register_hotkeys(app.handle(), &cfg);
-            for e in errs.values() {
-                crate::logln!("hotkeys: {e}");
-            }
+            log_hotkey_errors(&errs);
             *app.state::<AppState>().hotkey_errors.lock().unwrap() = errs;
             modules::clipboard::setup(app.handle()); // module registration
             modules::timers::setup(app.handle());

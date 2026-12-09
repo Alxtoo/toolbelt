@@ -349,11 +349,13 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   No in-app restore.
 - **LG-1** Log: `%APPDATA%\Toolbelt\logs\toolbelt.log`, rotated at 1 MB to `toolbelt.1.log` … `toolbelt.4.log` (≤ 5 MB in all).
   Every former `eprintln!` goes through `logln!`; a panic hook logs the location (the message only when it's a literal);
-  the frontend's uncaught errors and unhandled rejections are logged as their type and script location only (`log_frontend_error`
-  re-checks both against a character allowlist). Entries name error kinds and context, never user content or secrets (clipboard
-  text, codes, e-mail addresses, passwords, note text, URLs); `scrub` is the last line of defence: one line, ≤ 500 chars, quoted
-  strings, e-mail addresses, URLs and the Windows user name in paths replaced. A malformed `config.toml` is logged by line number
-  only. Tested by pushing a known secret through these paths.
+  the frontend's uncaught errors and unhandled rejections are logged as a fixed category and a known script location only
+  (`log_frontend_error` maps the type to JavaScript's own error constructor names, else `Error`, and keeps the location only as
+  `assets/<name>.js:<line>:<col>` for a script the app ships, else `unknown`). Entries name error kinds and context, never user
+  content or secrets (clipboard text, codes, e-mail addresses, passwords, note text, URLs), raw config values (hotkey strings:
+  only the field that failed) or paths; `scrub` is the last line of defence: one line, ≤ 500 chars, quoted strings, e-mail
+  addresses, URLs and the Windows user name in paths replaced (the account's profile folder / user name whole, spaces included).
+  A malformed `config.toml` is logged by line number only. Tested by pushing a known secret through these paths.
 
 ## Out of scope (v1)
 Sync between machines, macOS/Linux, runtime plugins (DLL/WASM), multiple mail accounts, i18n.

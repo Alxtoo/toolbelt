@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::PathBuf;
 #[cfg(test)]
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 const MAX_FILE: u64 = 1024 * 1024;
 const KEEP: usize = 4;
@@ -129,6 +129,18 @@ impl Log {
 /// Defence in depth for messages that wrap other errors: one line, at most `MAX_LINE` chars, with quoted strings
 /// (serde/toml errors quote the offending value), e-mail addresses, URLs and the Windows user name replaced.
 pub fn scrub(msg: &str) -> String {
+    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        let profile = std::env::var_os("USERPROFILE").and_then(|p| PathBuf::from(p).file_name().map(|n| n.to_string_lossy().into_owned()));
+        let user = std::env::var("USERNAME").ok();
+        profile.into_iter().chain(user).filter(|n| !n.is_empty()).collect()
+    });
+    scrub_with(msg, names)
+}
+
+/// `scrub`, with `names` the account's user / profile folder names (they may contain spaces).
+fn scrub_with(msg: &str, names: &[String]) -> String {
+    let msg = names.iter().fold(msg.to_string(), |m, n| replace_user(&m, n));
     let mut out = String::with_capacity(msg.len().min(MAX_LINE));
     let mut quoted = false;
     for c in msg.chars() {
@@ -158,6 +170,30 @@ pub fn scrub(msg: &str) -> String {
         })
         .collect();
     words.join(" ").chars().take(MAX_LINE).collect()
+}
+
+/// Every `\Users\<name>` (either slash, any case) -> `\Users\<user>`, for a known name that may contain spaces (the
+/// per-word `user_dir` below would only catch its first word).
+fn replace_user(msg: &str, name: &str) -> String {
+    ['\\', '/'].into_iter().fold(msg.to_string(), |m, sep| {
+        let lower = m.to_lowercase();
+        if lower.len() != m.len() {
+            return m; // lowercasing changed byte offsets: leave it to user_dir
+        }
+        let key = format!("{sep}users{sep}{}", name.to_lowercase());
+        let (mut out, mut last) = (String::new(), 0);
+        for (i, _) in lower.match_indices(&key) {
+            let end = i + key.len();
+            let boundary = lower[end..].chars().next().is_none_or(|c| matches!(c, '\\' | '/' | '"' | '\'') || c.is_whitespace());
+            if i >= last && boundary {
+                out.push_str(&m[last..i]);
+                out.push_str(&format!("{sep}Users{sep}<user>"));
+                last = end;
+            }
+        }
+        out.push_str(&m[last..]);
+        out
+    })
 }
 
 /// `C:\Users\<name>\…` -> `C:\Users\<user>\…` (a path in an OS error names the account).
@@ -240,6 +276,11 @@ mod tests {
         assert_eq!(scrub(r"can't open C:\Users\Alice\AppData\x"), r"can't open C:\Users\<user>\AppData\x");
         assert_eq!(scrub(&"y".repeat(2000)).chars().count(), MAX_LINE);
         assert_eq!(scrub("unterminated \"secret"), "unterminated \"…");
+        // LG1-01: a user name with spaces is replaced whole.
+        let names = ["John Q Smith".to_string()];
+        assert_eq!(scrub_with(r"can't open C:\Users\John Q Smith\AppData\x", &names), r"can't open C:\Users\<user>\AppData\x");
+        assert_eq!(scrub_with("at c:/users/john q smith/x and C:\\Users\\John Q Smith", &names), r"at c:/Users/<user>/x and C:\Users\<user>");
+        assert_eq!(scrub_with(r"C:\Users\John Q Smithers\x", &names), r"C:\Users\<user> Q Smithers\x", "another account: first word only");
     }
 
     /// A known secret pushed through the real error paths (config parse, logln with wrapped errors, frontend
@@ -253,7 +294,13 @@ mod tests {
         let _ = crate::config::parse(&format!("history_limit = \"{S}\"\n"));
         let _ = crate::config::parse(&format!("history_limit = 1\n{S} = = 3\n"));
         crate::logln!("mail: login failed: server said \"{S}\" for {S}@gmail.com via https://x.test/{S}");
-        crate::data::log_frontend_error(format!("Error {S}"), format!("note text {S}"));
+        let known = |f: &str| f == "assets/index-B1x.js";
+        crate::data::log_frontend(&format!("Error {S}"), &format!("note text {S}"), known);
+        crate::data::log_frontend(S, &format!("assets/{S}-B1x.js:1:2"), known);
+        crate::data::log_frontend("TypeError", "assets/index-B1x.js:12:345", known);
+        crate::log_hotkey_errors(&[("ocr_hotkey".to_string(), format!("Ctrl+{S} (copy text from screen) is not a valid hotkey"))].into());
+        let profile = std::env::var("USERPROFILE").unwrap_or_default();
+        crate::logln!("backup: can't open {profile}\\AppData\\Roaming\\Toolbelt\\x.db");
         let _ = std::panic::catch_unwind(|| panic!("clipboard text: {}", S));
         let _ = std::panic::catch_unwind(|| panic!("literal panic"));
         *LOG.lock().unwrap() = None; // closes the file before reading/removing it
@@ -261,9 +308,14 @@ mod tests {
         drop(g);
         let log = read_all(&d);
         assert!(!log.contains(S), "{log}");
-        for ctx in ["config.toml invalid at line 1", "config.toml invalid at line 2", "mail: login failed", "frontend: ? at ?", "(message not logged)", "literal panic"] {
+        for ctx in ["config.toml invalid at line 1", "config.toml invalid at line 2", "mail: login failed", "frontend: Error at unknown",
+                    "frontend: TypeError at assets/index-B1x.js:12:345", "hotkeys: ocr_hotkey not registered", r"\Users\<user>\AppData",
+                    "(message not logged)", "literal panic"] {
             assert!(log.contains(ctx), "missing {ctx:?} in {log}");
         }
+        assert_eq!(log.matches("frontend: Error at unknown").count(), 2);
+        let user = std::path::Path::new(&profile).file_name().unwrap().to_string_lossy().into_owned();
+        assert!(!log.contains(&format!(r"\{user}\")), "the profile folder name is replaced");
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
