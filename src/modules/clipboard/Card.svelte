@@ -87,7 +87,7 @@
 <div class="list" bind:this={list} use:edges role="listbox" aria-label="Clipboard history">
   {#if conv}
     <div class="item conv" class:sel={sel === 0} role="option" tabindex="-1" aria-selected={sel === 0} onclick={copyConv} onkeydown={() => {}}>
-      <span class="glyph"><Icon name="convert" /></span>
+      <span class="glyph"><Icon name="convert" size={20} /></span>
       <span class="body">
         <span class="text ellipsis">= {conv.display}</span>
         <span class="meta muted">{copied ? 'Copied' : 'Conversion · Enter to copy'}</span>
@@ -105,13 +105,13 @@
       ondblclick={() => paste(c)}
       onkeydown={() => {}}
     >
-      <span class="glyph"><Icon name={c.kind} /></span>
+      <span class="glyph"><Icon name={c.kind} size={20} /></span>
       <span class="body">
         <span class="text ellipsis">{title(c) || '(empty)'}</span>
         <span class="meta muted">{kindLabel[c.kind]} · {relTime(c.created_at, now)}</span>
       </span>
-      {#if c.pinned}<span class="pin" title="Pinned"><Icon name="pin" size={12} /></span>{/if}
-      <button class="del" title="Delete" aria-label="Delete" onclick={(e) => (e.stopPropagation(), del(c))}><Icon name="x" size={12} /></button>
+      {#if c.pinned}<span class="pin" title="Pinned"><Icon name="pin" /></span>{/if}
+      <button class="del" title="Delete" aria-label="Delete" onclick={(e) => (e.stopPropagation(), del(c))}><Icon name="x" /></button>
     </div>
   {:else}
     {#if !conv}<div class="empty muted">{query ? 'No matches' : 'Copy something to start'}</div>{/if}
@@ -123,7 +123,7 @@
   .item {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     padding: 7px 8px 7px 10px;
     background: var(--card);
     box-shadow: inset 0 0 0 1px var(--edge);

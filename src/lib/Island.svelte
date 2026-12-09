@@ -62,7 +62,7 @@
     <button class="island {item.kind}" class:open style:width="{width}px" title={item.long} aria-label="{item.long}: open"
       onclick={() => invoke('open_main', { view: item.view })}>
       <span class="inner" bind:clientWidth={natural} style:max-width="{open ? room : Math.min(room, 130)}px">
-        <Icon name={icon[item.kind]} size={16} />
+        <Icon name={icon[item.kind]} size={20} />
         <span class="text">{open ? item.long : item.short}</span>
       </span>
     </button>
@@ -72,14 +72,14 @@
 <style>
   .room { flex: 1; min-width: 0; display: flex; justify-content: center; }
   .island {
-    position: relative; height: 26px; padding: 0; overflow: hidden; border-radius: 13px;
+    position: relative; height: 30px; padding: 0; overflow: hidden; border-radius: 15px;
     background: var(--island); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.08); color: var(--text);
     /* A spring (CSS linear()): a quick open with a small overshoot. */
     transition: width 520ms linear(0, 0.012, 0.05 2.6%, 0.19 5.6%, 0.56 14%, 0.78 21%, 0.91 28%, 0.99 35%, 1.03 42%, 1.045 50%, 1.03 62%, 1.005 80%, 1);
   }
   .island:hover { background: var(--island-hover); }
-  .inner { position: absolute; left: 0; top: 0; height: 100%; width: max-content; display: flex; align-items: center; gap: 6px; padding: 0 10px; }
-  .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .inner { position: absolute; left: 0; top: 0; height: 100%; width: max-content; display: flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; }
+  .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; }
   .alarm { color: var(--red); }
   .code { color: var(--green); }
   .timer { color: var(--amber); }

@@ -64,9 +64,9 @@
 {#snippet controls()}
   {#if np}
     <div class="controls">
-      <button title="Previous" aria-label="Previous" disabled={!np.can_prev} onclick={() => run('media_prev')}><Icon name="prev" /></button>
-      <button title={np.playing ? 'Pause' : 'Play'} aria-label={np.playing ? 'Pause' : 'Play'} disabled={!np.can_play_pause} onclick={() => run('media_play_pause')}><Icon name={np.playing ? 'pause' : 'play'} /></button>
-      <button title="Next" aria-label="Next" disabled={!np.can_next} onclick={() => run('media_next')}><Icon name="next" /></button>
+      <button title="Previous" aria-label="Previous" disabled={!np.can_prev} onclick={() => run('media_prev')}><Icon name="prev" size={big ? 16 : 20} /></button>
+      <button title={np.playing ? 'Pause' : 'Play'} aria-label={np.playing ? 'Pause' : 'Play'} disabled={!np.can_play_pause} onclick={() => run('media_play_pause')}><Icon name={np.playing ? 'pause' : 'play'} size={big ? 16 : 20} /></button>
+      <button title="Next" aria-label="Next" disabled={!np.can_next} onclick={() => run('media_next')}><Icon name="next" size={big ? 16 : 20} /></button>
     </div>
   {/if}
 {/snippet}
@@ -104,6 +104,7 @@
   .controls { display: flex; justify-content: center; gap: 4px; margin-top: 6px; }
   .big .controls { justify-content: flex-start; margin-top: 8px; }
   .controls button { width: 28px; height: 26px; display: grid; place-items: center; padding: 0; background: var(--card-sel); }
+  .card:not(.big) .controls button { width: 36px; height: 30px; }
   .controls button:hover:not(:disabled) { filter: brightness(1.3); }
   .controls button:disabled { opacity: 0.35; }
   .error { color: var(--red); font-size: 11px; margin-top: 4px; }

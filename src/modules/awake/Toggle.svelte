@@ -5,7 +5,7 @@
   import { onMount } from 'svelte';
   import Icon from '../../lib/Icon.svelte';
 
-  let { label = false }: { label?: boolean } = $props();
+  let { label = false, size }: { label?: boolean; size?: number } = $props();
   let on = $state(false);
 
   onMount(() => {
@@ -17,7 +17,7 @@
 
 <button class="awake" class:on class:label title={on ? 'Keeping awake: click to allow sleep' : 'Keep awake'} aria-label="Keep awake"
   aria-pressed={on} onclick={() => invoke('awake_set', { on: !on })}>
-  <Icon name="coffee" />{#if label}<span>{on ? 'Keeping awake' : 'Keep awake'}</span>{/if}
+  <Icon name="coffee" {size} />{#if label}<span>{on ? 'Keeping awake' : 'Keep awake'}</span>{/if}
 </button>
 
 <style>

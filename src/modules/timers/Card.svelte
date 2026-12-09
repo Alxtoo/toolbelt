@@ -95,7 +95,7 @@
     <div class="row head" class:fired={next?.state === 'fired'}>
       <span class="label ellipsis">{next ? name(next) : 'Timers'}</span>
       {#if next && pending(next)}
-        <button class="x" title="Cancel" aria-label="Cancel {name(next)}" onclick={() => cancel(next)}><Icon name="x" size={12} /></button>
+        <button class="x" title="Cancel" aria-label="Cancel {name(next)}" onclick={() => cancel(next)}><Icon name="x" /></button>
       {/if}
     </div>
     {#if next?.state === 'fired'}

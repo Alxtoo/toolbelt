@@ -101,11 +101,11 @@
     <span class="logo"><Mark /></span>
     <span class="title" class:away={islandOpen}>TOOLBELT</span>
     <Island show={on} bind:open={islandOpen} />
-    {#if on('ocr')}<button title="Copy text from screen" aria-label="Copy text from screen" onclick={() => invoke('ocr_start')}><Icon name="scan-text" /></button>{/if}
-    {#if on('colors')}<button title="Pick a color" aria-label="Pick a color" onclick={() => invoke('color_start')}><Icon name="pipette" /></button>{/if}
-    {#if on('awake')}<AwakeToggle />{/if}
-    <button title="Settings" aria-label="Settings" onclick={() => invoke('open_main', { view: 'settings' })}><Icon name="gear" /></button>
-    <button title="Open Toolbelt" aria-label="Open Toolbelt" onclick={() => invoke('open_main', { view: null })}><Icon name="open" /></button>
+    {#if on('ocr')}<button title="Copy text from screen" aria-label="Copy text from screen" onclick={() => invoke('ocr_start')}><Icon name="scan-text" size={20} /></button>{/if}
+    {#if on('colors')}<button title="Pick a color" aria-label="Pick a color" onclick={() => invoke('color_start')}><Icon name="pipette" size={20} /></button>{/if}
+    {#if on('awake')}<AwakeToggle size={20} />{/if}
+    <button title="Settings" aria-label="Settings" onclick={() => invoke('open_main', { view: 'settings' })}><Icon name="gear" size={20} /></button>
+    <button title="Open Toolbelt" aria-label="Open Toolbelt" onclick={() => invoke('open_main', { view: null })}><Icon name="open" size={20} /></button>
   </header>
   <!-- Layout A: now playing, then code | timer tiles, then the clipboard list filling the rest. -->
   {#if on('media')}<MediaCard />{/if}
@@ -152,8 +152,8 @@
     padding: 8px 8px 6px 12px;
     color: var(--muted);
   }
-  /* Icon buttons: square, the 16 px icon centred, as tall as the island (26 px). */
-  header > :global(button) { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; }
+  /* Icon buttons: square, the 20 px icon centred, as tall as the island (30 px). */
+  header > :global(button) { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; }
   .logo { color: var(--text); display: flex; }
   .title { font-weight: 700; letter-spacing: 0.14em; font-size: 11px; color: var(--text); white-space: nowrap; overflow: hidden; max-width: 80px; transition: max-width 300ms ease, opacity 200ms; }
   .title.away { max-width: 0; opacity: 0; } /* room for the open island */
