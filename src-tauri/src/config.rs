@@ -104,8 +104,50 @@ impl Config {
 /// Test-only switch (SPEC "Isolated test instance"): `TOOLBELT_DATA_DIR` set and non-empty. That folder replaces
 /// %APPDATA%\Toolbelt, and the instance leaves the user's real install alone (no single-instance hand-off, hotkeys,
 /// autostart, update checks, changelog fetch, clipboard capture, Credential Manager or Windows media sessions).
+/// ISO-01: honoured only by a build compiled with `TOOLBELT_REQUIRE_ISOLATION` (`pnpm e2e`); any other build ignores it.
 pub fn isolated_dir() -> Option<PathBuf> {
+    option_env!("TOOLBELT_REQUIRE_ISOLATION")?;
     std::env::var_os("TOOLBELT_DATA_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// ISO-01: the isolated folder must not be, or be inside, the real install's data: `%APPDATA%\Toolbelt` or its WebView2
+/// profile `%LOCALAPPDATA%\dev.toolbelt.app` (from the environment and from the profile folder, in case one was changed).
+pub fn check_isolated(dir: &Path) -> Result<(), String> {
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = env("USERPROFILE");
+    let roaming = [env("APPDATA"), home.as_ref().map(|h| h.join(r"AppData\Roaming"))];
+    let local = [env("LOCALAPPDATA"), home.as_ref().map(|h| h.join(r"AppData\Local"))];
+    let real: Vec<PathBuf> = roaming.into_iter().flatten().map(|p| p.join("Toolbelt"))
+        .chain(local.into_iter().flatten().map(|p| p.join("dev.toolbelt.app")))
+        .collect();
+    refuse_inside(dir, &real)
+}
+
+fn refuse_inside(dir: &Path, real: &[PathBuf]) -> Result<(), String> {
+    let d = resolve(dir).ok_or("TOOLBELT_DATA_DIR can't be resolved")?;
+    match real.iter().find(|r| resolve(r).is_some_and(|r| d.starts_with(r))) {
+        Some(r) => Err(format!("TOOLBELT_DATA_DIR is (or is inside) the real Toolbelt data folder {}: refused", r.display())),
+        None => Ok(()),
+    }
+}
+
+/// Absolute and lowercased (Windows paths are case-insensitive), with its longest existing part canonicalized, which
+/// follows junctions and symbolic links. `..` is resolved by `absolute` first, as Windows itself does.
+fn resolve(p: &Path) -> Option<PathBuf> {
+    let p = std::path::absolute(p).ok()?;
+    let mut rest = Vec::new();
+    let mut base = p.as_path();
+    let canon = loop {
+        match std::fs::canonicalize(base) {
+            Ok(c) => break c,
+            Err(_) => {
+                rest.push(base.file_name()?);
+                base = base.parent()?;
+            }
+        }
+    };
+    let full = rest.into_iter().rev().fold(canon, |acc, n| acc.join(n));
+    Some(PathBuf::from(full.to_string_lossy().to_lowercase()))
 }
 
 pub fn isolated() -> bool {
@@ -226,6 +268,33 @@ mod tests {
         assert_eq!(theme("bold"), "bold");
         assert_eq!(c.mode, "system", "an older config.toml follows Windows");
         assert_eq!((mode("light").as_str(), mode("dark").as_str(), mode("sepia").as_str()), ("light", "dark", "system"));
+    }
+
+    /// ISO-01: the isolated folder can't be the real data folder, a folder inside it, another spelling of it, or a
+    /// junction to it.
+    #[test]
+    fn isolated_dir_never_reaches_real_data() {
+        let d = crate::log::test_dir("iso");
+        let real = d.join("Roaming").join("Toolbelt");
+        std::fs::create_dir_all(&real).unwrap();
+        let reals = [real.clone(), d.join("Local").join("dev.toolbelt.app")]; // the second doesn't exist
+        for bad in [real.clone(), real.join("sub"), real.join(r"a\b"), d.join(r"ROAMING\toolbelt"), d.join(r"Roaming\x\..\Toolbelt\new"),
+                    d.join(r"Local\dev.toolbelt.app\EBWebView")] {
+            assert!(refuse_inside(&bad, &reals).is_err(), "{bad:?}");
+        }
+        for ok in [d.join("e2e-data"), d.join("Roaming"), d.join("Roaming").join("Toolbelt2"), d.join(r"Local\dev.toolbelt.app2")] {
+            assert_eq!(refuse_inside(&ok, &reals), Ok(()), "{ok:?}");
+        }
+        // A junction to the real folder (mklink /J needs no privilege).
+        let link = d.join("link");
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&real).output().is_ok_and(|o| o.status.success());
+        assert!(made, "couldn't create the junction");
+        assert!(refuse_inside(&link, &reals).is_err(), "junction followed");
+        assert!(refuse_inside(&link.join("new"), &reals).is_err(), "inside a junction");
+        std::fs::remove_dir(&link).unwrap(); // removes the junction only
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(isolated_dir().is_some(), option_env!("TOOLBELT_REQUIRE_ISOLATION").is_some() && std::env::var_os("TOOLBELT_DATA_DIR").is_some_and(|v| !v.is_empty()),
+                   "a normal build ignores TOOLBELT_DATA_DIR");
     }
 
     #[test]

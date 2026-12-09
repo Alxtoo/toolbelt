@@ -583,10 +583,17 @@ fn hide_flyout(app: AppHandle) {
 
 pub fn run() {
     let isolated = config::isolated();
-    // An e2e build (compiled with TOOLBELT_REQUIRE_ISOLATION set, see scripts/e2e.mjs) never runs on real data.
-    if option_env!("TOOLBELT_REQUIRE_ISOLATION").is_some() && !isolated {
-        eprintln!("This test build only runs with TOOLBELT_DATA_DIR set.");
-        std::process::exit(2);
+    // An e2e build (compiled with TOOLBELT_REQUIRE_ISOLATION set, see scripts/e2e.mjs) never runs on real data; any
+    // other build ignores TOOLBELT_DATA_DIR (ISO-01).
+    if option_env!("TOOLBELT_REQUIRE_ISOLATION").is_some() {
+        let refused = match config::isolated_dir() {
+            None => Err("This test build only runs with TOOLBELT_DATA_DIR set.".to_string()),
+            Some(dir) => config::check_isolated(&dir),
+        };
+        if let Err(e) = refused {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
     }
     log::init(config::data_dir().join("logs"));
     let mut cfg = config::load();
