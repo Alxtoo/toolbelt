@@ -189,7 +189,7 @@
       <div class="actions">
         <select aria-label="Add to collection" value=""
           onchange={(e) => { const v = Number(e.currentTarget.value); if (v) addTo(sel, v); e.currentTarget.value = ''; }}>
-          <option value="">Add to collection…</option>
+          <option value="">Add to…</option>
           {#each collections.filter((col) => !sel.collections.includes(col.id)) as col (col.id)}
             <option value={col.id}>{col.name}</option>
           {/each}

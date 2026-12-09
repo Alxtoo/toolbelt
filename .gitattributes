@@ -1,0 +1,2 @@
+# LF in the repository whatever core.autocrlf says; Git detects binaries (icons, images) itself.
+* text=auto
