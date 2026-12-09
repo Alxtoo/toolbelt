@@ -111,6 +111,21 @@
     ['dark', 'Dark'],
   ] as const;
 
+  // Flyout header: which buttons show (module: the one that must be on for it) and the icon size.
+  const headerButtons = [
+    ['ocr', 'Copy text from screen', 'ocr'],
+    ['colors', 'Pick a color', 'colors'],
+    ['awake', 'Keep awake', 'awake'],
+    ['settings', 'Settings', null],
+    ['open', 'Open Toolbelt', null],
+  ] as const;
+  const iconSizes = [
+    [16, 'Small'],
+    [20, 'Medium'],
+    [24, 'Large'],
+  ] as const;
+  const moduleOn = (id: string | null) => !id || (s?.modules[id] ?? true);
+
   // Settings → Modules: one line on what each module does (by id, so a new module only needs its modules.ts line).
   const blurbs: Record<string, string> = {
     clipboard: 'History of everything you copy, with search and pins',
@@ -242,6 +257,34 @@
     <span class="hint">System follows Windows' app mode (Personalization → Colors).</span>
     {@render err('theme')}
     {@render err('mode')}
+    <h3>Flyout</h3>
+    <div class="checks" role="group" aria-label="Header buttons">
+      {#each headerButtons as [id, label, mod] (id)}
+        <label class="check">
+          <input type="checkbox" checked={s.flyout_buttons[id] ?? true} disabled={!moduleOn(mod)}
+            onchange={(e) => ((s!.flyout_buttons = { ...s!.flyout_buttons, [id]: e.currentTarget.checked }), edit('flyout_buttons'))} />
+          <span>{label}</span>
+        </label>
+      {/each}
+    </div>
+    <span class="hint">Header buttons. A disabled module's button stays hidden.</span>
+    <div class="modes" role="radiogroup" aria-label="Header icon size">
+      {#each iconSizes as [px, label] (px)}
+        <label class:on={s.flyout_icon_size === px}>
+          <input type="radio" name="flyout_icon_size" value={px} checked={s.flyout_icon_size === px}
+            onchange={() => ((s!.flyout_icon_size = px), edit('flyout_icon_size'))} />
+          {label}
+        </label>
+      {/each}
+    </div>
+    <span class="hint">Header icon size.</span>
+    <label class="check">
+      <input type="checkbox" bind:checked={s.flyout_media} disabled={!moduleOn('media')} onchange={() => edit('flyout_media')} />
+      <span>Now playing card in the flyout</span>
+    </label>
+    {@render err('flyout_buttons')}
+    {@render err('flyout_icon_size')}
+    {@render err('flyout_media')}
     <h3>Modules</h3>
     <p class="hint">Turning a module on or off applies after a restart.</p>
     <div class="mods">
@@ -360,6 +403,8 @@
   label > span { color: var(--muted); font-size: 12px; }
   .check { flex-direction: row; align-items: center; gap: 8px; }
   .check > span { color: var(--text); font-size: 13px; }
+  .check:has(input:disabled) > span { color: var(--muted); }
+  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
   .row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
   .primary { background: var(--card-sel); padding: 6px 16px; border: 1px solid var(--border); }
   .hint, .state { margin: 0; color: var(--muted); font-size: 12px; }

@@ -1016,5 +1016,8 @@ mod tests {
         // The Overview layout goes through the same lenient reader.
         let m = apply_patch(&cur, &patch(serde_json::json!({ "overview": [{ "id": "clipboard", "width": "half", "shown": false }] }))).unwrap();
         assert_eq!((m.overview[0].id.as_str(), m.overview[0].width.as_str(), m.overview.len()), ("clipboard", "half", 6));
+        // Flyout header settings: a size it doesn't know reads as Medium.
+        let m = apply_patch(&cur, &patch(serde_json::json!({ "flyout_buttons": { "open": false }, "flyout_icon_size": 17, "flyout_media": false }))).unwrap();
+        assert_eq!((m.flyout_buttons.get("open"), m.flyout_icon_size, m.flyout_media), (Some(&false), 20, false));
     }
 }

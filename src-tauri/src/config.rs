@@ -23,6 +23,19 @@ pub struct Config {
     /// The Overview's cards, in order (see `overview`). A disabled module's card never shows, whatever this says.
     #[serde(deserialize_with = "overview")]
     pub overview: Vec<OverviewItem>,
+    /// Flyout header buttons ("ocr", "colors", "awake", "settings", "open") -> shown. Missing entries count as shown; a
+    /// disabled module's button never shows, whatever this says.
+    pub flyout_buttons: BTreeMap<String, bool>,
+    /// Flyout header icon size in px: 16, 20 or 24 (anything else reads as 20).
+    #[serde(deserialize_with = "icon_size")]
+    pub flyout_icon_size: u32,
+    /// The "Now playing" card in the flyout (the media module must be on too).
+    pub flyout_media: bool,
+}
+
+fn icon_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let n = u32::deserialize(d)?;
+    Ok(if matches!(n, 16 | 20 | 24) { n } else { 20 })
 }
 
 /// One Overview card: `id` names the piece (`OVERVIEW_IDS`), `width` is "full" or "half" (of the two-column grid).
@@ -81,6 +94,9 @@ impl Default for Config {
             theme: "subtle".into(),
             mode: "system".into(),
             overview: default_overview(),
+            flyout_buttons: BTreeMap::new(),
+            flyout_icon_size: 20,
+            flyout_media: true,
         }
     }
 }
@@ -382,6 +398,19 @@ mod tests {
         // Round trip through the file format.
         let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
         assert_eq!(back.overview, c.overview);
+    }
+
+    #[test]
+    fn flyout_header_defaults_for_an_older_config() {
+        let old: Config = toml::from_str("history_limit = 10\ntheme = \"bold\"\n\n[modules]\nmail = false\n").unwrap();
+        assert!(old.flyout_buttons.is_empty(), "every header button shown");
+        assert_eq!((old.flyout_icon_size, old.flyout_media), (20, true));
+        assert_eq!((old.history_limit, old.theme.as_str(), old.enabled("mail")), (10, "bold", false), "the rest still loads");
+        let c: Config = toml::from_str("flyout_icon_size = 24\nflyout_media = false\n\n[flyout_buttons]\nocr = false\n").unwrap();
+        assert_eq!((c.flyout_icon_size, c.flyout_media, c.flyout_buttons.get("ocr")), (24, false, Some(&false)));
+        assert_eq!(toml::from_str::<Config>("flyout_icon_size = 99").unwrap().flyout_icon_size, 20, "unknown size reads as Medium");
+        let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        assert_eq!((back.flyout_icon_size, back.flyout_media, back.flyout_buttons), (24, false, c.flyout_buttons));
     }
 
     /// A scratch folder under target/ (on the build drive, never %TEMP%), emptied first.

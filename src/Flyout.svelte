@@ -17,8 +17,10 @@
   let query = $state('');
   let input = $state<HTMLInputElement>();
   let settings = $state<Settings | null>(null);
-  let islandOpen = $state(false);
   const on = (id: string) => enabled(settings, id);
+  // Header customisation (Settings → Flyout): a button shows when its module is on and it isn't switched off.
+  const btn = (id: string) => settings?.flyout_buttons?.[id] ?? true;
+  const size = $derived(settings?.flyout_icon_size ?? 20);
   // Replays the list slide-in once per open.
   let opening = $state(false);
   let openTimer: number | undefined;
@@ -71,6 +73,7 @@
       if (on('convert')) loadHistory();
     };
     loadSettings();
+    const unSettings = listen<Settings>('settings-changed', (e) => (settings = e.payload)); // the same data get_settings gives
     const un = listen('flyout-shown', async () => {
       loadSettings();
       rec.forget(); // a new search
@@ -82,7 +85,7 @@
       clearTimeout(openTimer);
       openTimer = window.setTimeout(() => (opening = false), 300);
     });
-    return () => un.then((f) => f());
+    return () => [un, unSettings].forEach((u) => u.then((f) => f()));
   });
 
   function onkeydown(e: KeyboardEvent) {
@@ -97,18 +100,18 @@
 <svelte:window {onkeydown} />
 
 <div class="panel" class:opening>
-  <header>
+  <!-- --hb: the header's button squares and the island's height, from the icon size (16/20/24 -> 26/30/34). -->
+  <header style:--hb="{size + 10}px">
     <span class="logo"><Mark /></span>
-    <span class="title" class:away={islandOpen}>TOOLBELT</span>
-    <Island show={on} bind:open={islandOpen} />
-    {#if on('ocr')}<button title="Copy text from screen" aria-label="Copy text from screen" onclick={() => invoke('ocr_start')}><Icon name="scan-text" size={20} /></button>{/if}
-    {#if on('colors')}<button title="Pick a color" aria-label="Pick a color" onclick={() => invoke('color_start')}><Icon name="pipette" size={20} /></button>{/if}
-    {#if on('awake')}<AwakeToggle size={20} />{/if}
-    <button title="Settings" aria-label="Settings" onclick={() => invoke('open_main', { view: 'settings' })}><Icon name="gear" size={20} /></button>
-    <button title="Open Toolbelt" aria-label="Open Toolbelt" onclick={() => invoke('open_main', { view: null })}><Icon name="open" size={20} /></button>
+    <Island show={on} {size} />
+    {#if on('ocr') && btn('ocr')}<button title="Copy text from screen" aria-label="Copy text from screen" onclick={() => invoke('ocr_start')}><Icon name="scan-text" {size} /></button>{/if}
+    {#if on('colors') && btn('colors')}<button title="Pick a color" aria-label="Pick a color" onclick={() => invoke('color_start')}><Icon name="pipette" {size} /></button>{/if}
+    {#if on('awake') && btn('awake')}<AwakeToggle {size} />{/if}
+    {#if btn('settings')}<button title="Settings" aria-label="Settings" onclick={() => invoke('open_main', { view: 'settings' })}><Icon name="gear" {size} /></button>{/if}
+    {#if btn('open')}<button title="Open Toolbelt" aria-label="Open Toolbelt" onclick={() => invoke('open_main', { view: null })}><Icon name="open" {size} /></button>{/if}
   </header>
   <!-- Layout A: now playing, then code | timer tiles, then the clipboard list filling the rest. -->
-  {#if on('media')}<MediaCard />{/if}
+  {#if on('media') && (settings?.flyout_media ?? true)}<MediaCard />{/if}
   {#if on('mail') || on('timers')}
     <div class="tiles">
       {#if on('mail')}<MailCard />{/if}
@@ -152,14 +155,13 @@
     padding: 8px 8px 6px 12px;
     color: var(--muted);
   }
-  /* Icon buttons: square, the 20 px icon centred, as tall as the island (30 px). */
-  header > :global(button) { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; }
-  .logo { color: var(--text); display: flex; }
-  .title { font-weight: 700; letter-spacing: 0.14em; font-size: 11px; color: var(--text); white-space: nowrap; overflow: hidden; max-width: 80px; transition: max-width 300ms ease, opacity 200ms; }
-  .title.away { max-width: 0; opacity: 0; } /* room for the open island */
-  :global(:root[data-hidden]) .title { transition: none; }
+  /* Icon buttons: square, the icon centred, as tall as the island; never squeezed (the island's room shrinks instead). */
+  header > :global(button) { flex: none; display: flex; align-items: center; justify-content: center; width: var(--hb); height: var(--hb); padding: 0; }
+  .logo { color: var(--text); display: flex; flex: none; }
   .tiles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0 8px 6px; flex-shrink: 0; }
   .search { margin: 2px 8px 6px; padding: 5px 10px; background: var(--bg); flex-shrink: 0; }
+  /* Focused at every open, so no focus ring: a faint inner edge instead (keyboard focus never leaves it unmarked). */
+  .search:focus, .search:focus-visible { outline: none; border-color: var(--border); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.1); }
   .chips { display: flex; gap: 4px; margin: -2px 8px 6px; flex-shrink: 0; overflow: hidden; }
   .chips button {
     display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 8px; font-size: 12px; white-space: pre;
@@ -179,6 +181,5 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .panel, .opening :global(.list > *) { animation: none; }
-    .title { transition: none; }
   }
 </style>

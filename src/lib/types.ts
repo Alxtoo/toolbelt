@@ -13,6 +13,12 @@ export interface Settings {
   mode: 'system' | 'light' | 'dark';
   /** Overview cards in order (src/lib/layout.ts). */
   overview: OverviewItem[];
+  /** Flyout header buttons (ocr, colors, awake, settings, open) -> shown; missing = shown. */
+  flyout_buttons: Record<string, boolean>;
+  /** Flyout header icon size in px. */
+  flyout_icon_size: 16 | 20 | 24;
+  /** The "Now playing" card in the flyout. */
+  flyout_media: boolean;
   /** The window has a Windows backdrop to show through (output only). */
   glass?: boolean;
   /** The color mode in effect, "system" resolved (output only). */

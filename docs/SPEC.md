@@ -47,7 +47,7 @@ other animations ≤ 120 ms.
 - **Island** (`lib/Island.svelte`, priority in `lib/island.ts`): see FL-1.
 **Icons** are drawn smooth, as plain vectors (the way a PDF viewer draws them): `lib/Icon.svelte` renders Lucide's own
 drawing with its normal 2-unit stroke (1.33 px at 16 px, 1.67 px at 20 px), in a box rounded to whole device pixels. Sizes:
-default 16, sidebar, flyout header, flyout media buttons and clip-type glyphs 20. History: 0.5 drew them at 14 px with the
+default 16, sidebar, flyout media buttons and clip-type glyphs 20, flyout header 16 / 20 / 24 (FL-2, default 20). History: 0.5 drew them at 14 px with the
 stroke forced to whole device pixels (thin); 0.6 also hinted them onto the pixel grid (`lib/hint.ts`, removed: sharper but
 distorted); a trial of pixel-snapped Fluent UI System Icons was sharp but looked thin and stair-stepped, so the user chose
 smooth Lucide at the bigger sizes. Only the icons named in `lib/icons.ts` are bundled (`__iconData` of each Lucide icon
@@ -272,11 +272,27 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   saved with the form.
 - **FL-1** (v0.5) Flyout island: a small dark pill in the flyout header shows one item, by priority: a fired timer/alarm (until
   dismissed) > a valid verification code > the next running timer (countdown) > the playing track. When the item changes (a new
-  code, a newly fired timer, another next timer, another track) it springs open (CSS `linear()` spring on its width, the header's
-  title steps aside) to the long text for 4 s, then stays compact while the item is relevant; nothing relevant: no pill. Click:
+  code, a newly fired timer, another next timer, another track) it springs open (CSS `linear()` spring on its width) to the long
+  text for 4 s, then stays compact (at most 180 px) while the item is relevant; nothing relevant: no pill. Click on its text:
   that page in the main window. It ticks once a second only while a timer runs or a code is still valid, and only while shown.
   (v0.6) Fired alarms cannot be hidden by dismissed history; running durations use the elapsed-time countdown and ordering
   from AL-2 even when the wall clock changes.
+  (v0.7) The header has no "TOOLBELT" title (the mark stays); the island takes the room between the mark and the buttons, and
+  the buttons never shrink for it. The pill is as tall as the header buttons (icon size + 10 px, FL-2) with an icon of the header
+  size. Hover or keyboard focus springs it to the whole room with the long text; for the track it then also shows previous /
+  play-pause / next (16 px icons, the current-session commands `media_prev` / `media_play_pause` / `media_next`, disabled per
+  `can_prev` / `can_play_pause` / `can_next`; a control never opens the main window). While hovered, an item that goes away
+  (the track paused from the pill) stays until the pointer leaves. Text wider than the pill (hovered, or open on news) scrolls
+  without resizing it: 1 s pause, left at 30 px/s to show the end, 1 s pause, back three times as fast, looping; a CSS
+  `transform` animation whose distance (`--shift`) is measured and whose pauses are stops of a computed `linear()` easing.
+  None under `prefers-reduced-motion` (ellipsis instead) or in a hidden window.
+- **FL-2** (v0.7) Settings → Flyout: which header buttons show (`flyout_buttons`: `ocr`, `colors`, `awake`, `settings`,
+  `open` -> shown; a missing entry is shown; a disabled module's button stays hidden whatever it says), the header icon size
+  (`flyout_icon_size`: Small 16 / Medium 20 / Large 24 px, buttons 26 / 30 / 34 px; default 20, other values read as 20) and
+  the "Now playing" card in the flyout (`flyout_media`, default on; the media module must be on too). Defaults keep an older
+  config.toml as before. Saved like any setting (C-4); the flyout follows `settings-changed` (the same data `get_settings`
+  gives it) and reloads on `flyout-shown`. The flyout's search box, focused at every open, shows a faint inner edge instead of
+  the focus ring; other inputs and buttons keep theirs.
 - **MD-4** (v0.5) The media progress bar is calm: neutral white (45 % alpha) on a faint track, 2 px, no glow; on hover it grows to
   4 px, brightens and shows the handle, so seeking stays discoverable. Seeking itself is unchanged (MD-3).
 - **UI-2** (v0.3) `src/lib/Splitter.svelte`: a draggable column divider (pointer drag, ←/→ keys, double-click resets), width clamped to the page's min/max and persisted per splitter (localStorage). Used by the Clipboard page (collections | list | preview) and the Scratchpad page (notes | editor).
