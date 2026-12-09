@@ -374,7 +374,8 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   list, `IAudioSessionControl2::GetProcessId` -> the process image path -> `ISimpleAudioVolume`, all matching sessions set
   together) for the **current** SMTC session's source app (`SourceAppUserModelId`): Win32 ids compare with the exe name
   without `.exe` ("Spotify.exe", "Chrome", "MSEdge"; a path's last part), packaged ids (`Name_PublisherId!App`) match an
-  exe inside a `Name_…_PublisherId` folder (WindowsApps), Firefox-family hashed ids match a Firefox-family exe. No matching
+  exe inside a `Name_…_PublisherId` folder (WindowsApps), Firefox-family hashed ids match a Firefox-family exe, an id ending in ".<process id>" (seen: YTM Revamped,
+  `YtmRevamped.Gpui.<pid>`) matches that process. No matching
   session (or no media session): the **system** master volume (`IAudioEndpointVolume`, default render endpoint). The
   speaker's tooltip and the pop-up say which ("Spotify" vs "System"). Commands `media_volume_get` ->
   `{ level: 0..=100, muted, target: "app" | "system", app_name }` and `media_volume_set { level?: 0..=100 (above refused),

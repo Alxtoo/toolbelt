@@ -23,8 +23,12 @@ const HASHED_EXES: [&str; 7] = ["firefox", "zen", "floorp", "librewolf", "waterf
 /// The audio session's process (its full image path) belongs to the SMTC session's app (`aumid`, its
 /// SourceAppUserModelId). Win32 apps: the id is the exe name or path ("Spotify.exe", "Chrome", "MSEdge"), compared
 /// with the exe's name without ".exe". Packaged apps ("Name_PublisherId!App"): the exe lives in the package's folder
-/// (WindowsApps\Name_Version_Arch_…_PublisherId\…). Hashed ids: a Firefox-family exe.
-fn matches(aumid: &str, exe_path: &str) -> bool {
+/// (WindowsApps\Name_Version_Arch_…_PublisherId\…). Hashed ids: a Firefox-family exe. Ids ending in ".<process id>"
+/// (seen: "YtmRevamped.Gpui.20496" for ytm-revamped-gpui.exe, pid 20496): that process.
+fn matches(aumid: &str, exe_path: &str, pid: u32) -> bool {
+    if aumid.trim().rsplit_once('.').is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && n.parse() == Ok(pid)) {
+        return true;
+    }
     let (a, p) = (aumid.trim().to_ascii_lowercase(), exe_path.to_ascii_lowercase().replace('/', "\\"));
     let file = p.rsplit('\\').next().unwrap_or("");
     let stem = file.strip_suffix(".exe").unwrap_or(file);
@@ -108,7 +112,7 @@ mod core_audio {
                     continue;
                 }
                 let Ok(pid) = ctl.cast::<IAudioSessionControl2>().and_then(|c| unsafe { c.GetProcessId() }) else { continue };
-                if pid != 0 && exe(pid).is_some_and(|p| super::matches(aumid, &p)) {
+                if pid != 0 && exe(pid).is_some_and(|p| super::matches(aumid, &p, pid)) {
                     if let Ok(v) = ctl.cast::<ISimpleAudioVolume>() {
                         out.push(v);
                     }
@@ -195,25 +199,29 @@ mod tests {
     #[test]
     fn matches_the_playing_app_to_its_process() {
         // Win32: the exe name, with or without ".exe" / a path, any case.
-        assert!(matches("Spotify.exe", r"C:\Users\a\AppData\Roaming\Spotify\Spotify.exe"));
-        assert!(matches("Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
-        assert!(matches("MSEdge", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"));
-        assert!(matches(r"C:\Program Files\VideoLAN\VLC\vlc.exe", r"C:\Program Files\VideoLAN\VLC\vlc.exe"));
-        assert!(!matches("Spotify.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
-        assert!(!matches("Chrome", r"C:\x\chromedriver.exe"), "whole names only");
+        assert!(matches("Spotify.exe", r"C:\Users\a\AppData\Roaming\Spotify\Spotify.exe", 1));
+        assert!(matches("Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe", 1));
+        assert!(matches("MSEdge", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", 1));
+        assert!(matches(r"C:\Program Files\VideoLAN\VLC\vlc.exe", r"C:\Program Files\VideoLAN\VLC\vlc.exe", 1));
+        assert!(!matches("Spotify.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe", 1));
+        assert!(!matches("Chrome", r"C:\x\chromedriver.exe", 1), "whole names only");
         // Packaged: the package family's folder.
         let zune = r"C:\Program Files\WindowsApps\Microsoft.ZuneMusic_11.2408.8.0_x64__8wekyb3d8bbwe\Microsoft.Media.Player.exe";
-        assert!(matches("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", zune));
-        assert!(matches("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", r"C:\Program Files\WindowsApps\SpotifyAB.SpotifyMusic_1.250.0.0_x64__zpdnekdrzrea0\Spotify.exe"));
-        assert!(!matches("Microsoft.ZuneVideo_8wekyb3d8bbwe!Microsoft.ZuneVideo", zune), "another package");
-        assert!(!matches("Microsoft.ZuneMusic_otherpublish!App", zune), "another publisher");
-        assert!(!matches("Spotify!App", r"C:\Spotify\Spotify.exe"), "a packaged id needs its folder");
+        assert!(matches("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", zune, 1));
+        assert!(matches("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", r"C:\Program Files\WindowsApps\SpotifyAB.SpotifyMusic_1.250.0.0_x64__zpdnekdrzrea0\Spotify.exe", 1));
+        assert!(!matches("Microsoft.ZuneVideo_8wekyb3d8bbwe!Microsoft.ZuneVideo", zune, 1), "another package");
+        assert!(!matches("Microsoft.ZuneMusic_otherpublish!App", zune, 1), "another publisher");
+        assert!(!matches("Spotify!App", r"C:\Spotify\Spotify.exe", 1), "a packaged id needs its folder");
         // Firefox family: a hashed id.
-        assert!(matches("308046B0AF4A39CB", r"C:\Program Files\Mozilla Firefox\firefox.exe"));
-        assert!(!matches("308046B0AF4A39CB", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
+        assert!(matches("308046B0AF4A39CB", r"C:\Program Files\Mozilla Firefox\firefox.exe", 1));
+        assert!(!matches("308046B0AF4A39CB", r"C:\Program Files\Google\Chrome\Application\chrome.exe", 1));
+        // An id ending in the process id (seen live: YTM Revamped): that process only.
+        assert!(matches("YtmRevamped.Gpui.20496", r"G:\YTM Revamped\ytm-revamped-gpui.exe", 20496));
+        assert!(!matches("YtmRevamped.Gpui.20496", r"G:\YTM Revamped\ytm-revamped-gpui.exe", 20497));
+        assert!(!matches("Spotify.exe", r"C:\x\other.exe", 0), "'exe' isn't a number");
         // Nothing to compare.
-        assert!(!matches("", r"C:\a\b.exe"));
-        assert!(!matches("Spotify.exe", ""));
+        assert!(!matches("", r"C:\a\b.exe", 1));
+        assert!(!matches("Spotify.exe", "", 1));
     }
 
     #[test]
