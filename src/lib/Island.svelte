@@ -53,7 +53,14 @@
   const COMPACT_MAX = 180;
   let natural = $state(0);
   let room = $state(0);
-  const width = $derived(wide ? room : Math.min(natural, room));
+  // Wide, the pill grows over the header buttons too (up to the header's right padding): the title then has real room
+  // next to the media controls. Measured when it widens; the flyout doesn't resize while hovered.
+  let roomEl = $state<HTMLElement>();
+  const full = $derived.by(() => {
+    const h = roomEl?.parentElement;
+    return wide && roomEl && h ? h.clientWidth - roomEl.offsetLeft - parseFloat(getComputedStyle(h).paddingRight) : room;
+  });
+  const width = $derived(wide ? full : Math.min(natural, room));
 
   // Marquee: text wider than its box scrolls left at 30 px/s after a 1 s pause, holds 1 s, returns three times as
   // fast; loops while hovered or open. CSS animation (transform only); the pauses are stops of a linear() easing
@@ -93,13 +100,13 @@
   });
 </script>
 
-<div class="room" bind:clientWidth={room}>
+<div class="room" bind:this={roomEl} bind:clientWidth={room}>
   {#if item}
     <div class="island {item.kind}" class:open={open || wide} role="group" aria-label={item.long} style:width="{width}px"
       onpointerenter={() => (hovered = true)} onpointerleave={() => (hovered = false)}
       onfocusin={() => (focused = true)} onfocusout={(e) => (focused = e.currentTarget.contains(e.relatedTarget as Node | null))}>
-      <span class="inner" bind:clientWidth={natural} style:width={wide ? `${room}px` : null}
-        style:max-width="{open || wide ? room : Math.min(room, COMPACT_MAX)}px">
+      <span class="inner" bind:clientWidth={natural} style:width={wide ? `${full}px` : null}
+        style:max-width="{wide ? full : open ? room : Math.min(room, COMPACT_MAX)}px">
         <button class="main" title={item.long} aria-label="{item.long}: open" onclick={() => invoke('open_main', { view: item.view })}>
           <Icon name={icon[item.kind]} {size} />
           <span class="text" class:scrolling bind:this={box} bind:clientWidth={boxW} style:--shift="-{shift}px" style:--dur={marquee.dur} style:--ease={marquee.ease}>
@@ -121,9 +128,10 @@
 </div>
 
 <style>
-  .room { flex: 1; min-width: 0; display: flex; justify-content: center; }
+  /* Start-aligned (next to the logo), so widening grows it rightwards over the header buttons. */
+  .room { flex: 1; min-width: 0; display: flex; justify-content: flex-start; }
   .island {
-    position: relative; height: var(--hb, 30px); overflow: hidden; border-radius: calc(var(--hb, 30px) / 2);
+    position: relative; z-index: 1; flex: none; height: var(--hb, 30px); overflow: hidden; border-radius: calc(var(--hb, 30px) / 2);
     background: var(--island); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.08); color: var(--text);
     /* A spring (CSS linear()): a quick open with a small overshoot. */
     transition: width 520ms linear(0, 0.012, 0.05 2.6%, 0.19 5.6%, 0.56 14%, 0.78 21%, 0.91 28%, 0.99 35%, 1.03 42%, 1.045 50%, 1.03 62%, 1.005 80%, 1);

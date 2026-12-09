@@ -279,7 +279,8 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   from AL-2 even when the wall clock changes.
   (v0.7) The header has no "TOOLBELT" title (the mark stays); the island takes the room between the mark and the buttons, and
   the buttons never shrink for it. The pill is as tall as the header buttons (icon size + 10 px, FL-2) with an icon of the header
-  size. Hover or keyboard focus springs it to the whole room with the long text; for the track it then also shows previous /
+  size. It sits next to the mark; hover or keyboard focus springs it rightwards over the header buttons too (up to the header's
+  right padding, the buttons covered meanwhile) with the long text; for the track it then also shows previous /
   play-pause / next (16 px icons, the current-session commands `media_prev` / `media_play_pause` / `media_next`, disabled per
   `can_prev` / `can_play_pause` / `can_next`; a control never opens the main window). While hovered, an item that goes away
   (the track paused from the pill) stays until the pointer leaves. Text wider than the pill (hovered, or open on news) scrolls
