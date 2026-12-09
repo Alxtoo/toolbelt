@@ -6,7 +6,7 @@ mod win;
 pub use crypt::Keys;
 #[cfg(test)]
 pub(crate) use crypt::test_keys;
-pub use win::{clear_if_ours, resume_private, shutdown_private, write, write_private, PrivateWrite};
+pub use win::{clear_if_ours, resume_private, shutdown_private, superseded, write, write_private, PrivateWrite};
 
 use crate::{logln, AppState, Db};
 use rusqlite::types::ValueRef;

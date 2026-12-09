@@ -40,9 +40,11 @@ const BODY_LIMIT: u32 = 262_144;
 /// Commands never wait longer than this on the effects worker.
 const WORKER_TIMEOUT: Duration = Duration::from_secs(10);
 const WORKER_DOWN: &str = "Toolbelt's mail worker isn't responding. Restart Toolbelt.";
-/// Expiry clear while the clipboard stays busy: retried after 2 s, 5 s, 15 s, then every 30 s, ~1 h in all.
+/// Expiry clear while the clipboard stays busy: retried after 2 s, 5 s, 15 s, then every 30 s for ~1 h, then every
+/// `CLEAR_SLOW` seconds until it's cleared or a newer private write replaced it (MC5-01).
 const CLEAR_DELAYS: [u64; 3] = [2, 5, 15];
 const CLEAR_TRIES: u32 = 122;
+const CLEAR_SLOW: u64 = 600;
 const AUTH_ERROR: &str =
     "Gmail rejected the login. Check the address and use an app password (not your Google password).";
 
@@ -230,10 +232,11 @@ async fn barrier(tx: &mpsc::Sender<Effect>) -> Result<(), String> {
     ask(tx, Effect::Barrier(reply), done).await.map_err(|_| WORKER_DOWN.to_string())
 }
 
-/// Next try of an expiry clear: only while the clipboard couldn't be opened, ~1 h at most.
+/// Next try of an expiry clear: only while the clipboard couldn't be opened; never given up (slowly after ~1 h).
 /// Ok(_) = cleared, or our marker is gone (the user copied something else): done.
 fn clear_retry(r: &Result<bool, String>, attempt: u32) -> Option<Duration> {
-    (r.is_err() && attempt < CLEAR_TRIES).then(|| Duration::from_secs(*CLEAR_DELAYS.get(attempt as usize).unwrap_or(&30)))
+    let secs = if attempt < CLEAR_TRIES { *CLEAR_DELAYS.get(attempt as usize).unwrap_or(&30) } else { CLEAR_SLOW };
+    r.is_err().then(|| Duration::from_secs(secs))
 }
 
 /// M3-09: account changes only come from the Settings page of the main window, never the flyout.
@@ -471,11 +474,15 @@ fn act(app: &AppHandle, cur: &AtomicU64, e: Effect) {
             let _ = app.emit("mail-changed", ());
         }
         Effect::Clear { nonce, attempt } => {
+            if crate::modules::clipboard::superseded(&nonce) {
+                return; // a newer code replaced this write; its own expiry clears it
+            }
             let r = crate::modules::clipboard::clear_if_ours(&nonce);
             if let Some(d) = clear_retry(&r, attempt) {
-                later(app, Instant::now() + d, Effect::Clear { nonce, attempt: attempt + 1 });
-            } else if let Err(e) = r {
-                crate::logln!("mail: clearing the clipboard failed, giving up: {e}");
+                if attempt == CLEAR_TRIES {
+                    crate::logln!("mail: the clipboard stayed busy for an hour, still trying to clear the code every 10 min");
+                }
+                later(app, Instant::now() + d, Effect::Clear { nonce, attempt: attempt.saturating_add(1) });
             }
         }
         Effect::Barrier(_) => {} // answered by run_effects
@@ -1178,15 +1185,18 @@ mod tests {
         assert_eq!(tauri::async_runtime::block_on(barrier(&tx)), Err(WORKER_DOWN.into()));
     }
 
-    /// The expiry clear is retried while the clipboard is busy (2 s, 5 s, 15 s, then every 30 s, ~1 h),
-    /// and stops once it cleared our write or found the marker gone.
+    /// The expiry clear is retried while the clipboard is busy (2 s, 5 s, 15 s, then every 30 s, ~1 h, then every
+    /// 10 min, MC5-01), and stops once it cleared our write or found the marker gone.
     #[test]
     fn clear_reschedules_while_busy() {
         let busy: Result<bool, String> = Err("clipboard is busy".into());
-        let delays: Vec<u64> = (0..).map_while(|a| clear_retry(&busy, a)).map(|d| d.as_secs()).collect();
+        let delays: Vec<u64> = (0..CLEAR_TRIES).map_while(|a| clear_retry(&busy, a)).map(|d| d.as_secs()).collect();
         assert_eq!(delays[..5], [2, 5, 15, 30, 30]);
         let total: u64 = delays.iter().sum();
         assert!((3500..=3700).contains(&total), "{total} s");
+        for a in [CLEAR_TRIES, CLEAR_TRIES + 1, u32::MAX] {
+            assert_eq!(clear_retry(&busy, a), Some(Duration::from_secs(600)), "never given up");
+        }
         assert_eq!(clear_retry(&Ok(false), 0), None, "marker gone (user copied something else): stop");
         assert_eq!(clear_retry(&Ok(true), 3), None, "cleared: stop");
     }

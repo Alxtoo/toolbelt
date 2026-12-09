@@ -426,6 +426,11 @@ pub fn resume_private() {
     PRIVATE_CLIPBOARD.lock().unwrap().stopped = false;
 }
 
+/// MC5-01: a newer private write replaced `write` (it wrote over it, so this one's expiry clear is moot).
+pub fn superseded(write: &PrivateWrite) -> bool {
+    PRIVATE_CLIPBOARD.lock().unwrap().latest.is_some_and(|l| l.nonce != write.nonce)
+}
+
 fn owns_write(marker: Option<&[u8]>, sequence: u32, write: &PrivateWrite) -> bool {
     sequence == write.sequence && is_ours(marker, &write.nonce)
 }
@@ -437,6 +442,17 @@ fn private_clear_requires_nonce_and_sequence() {
     assert!(!owns_write(Some(&write.nonce), 43, &write), "a restored marker is not our write");
     assert!(!owns_write(Some(&[8; 16]), 42, &write));
     assert!(!owns_write(None, 42, &write));
+}
+
+#[test]
+fn newer_private_write_supersedes() {
+    let (a, b) = (PrivateWrite { nonce: [1; 16], sequence: 1 }, PrivateWrite { nonce: [2; 16], sequence: 2 });
+    let old = std::mem::replace(&mut PRIVATE_CLIPBOARD.lock().unwrap().latest, Some(b));
+    let (sa, sb) = (superseded(&a), superseded(&b));
+    PRIVATE_CLIPBOARD.lock().unwrap().latest = None;
+    let none = superseded(&a);
+    PRIVATE_CLIPBOARD.lock().unwrap().latest = old;
+    assert!(sa && !sb && !none);
 }
 
 /// True if the marker payload read from the clipboard is `nonce` (GlobalSize may round the block up).
