@@ -101,8 +101,9 @@ Don't put icons in layers that are transformed by fractional amounts while at re
   the session. `clip_paste` claims the target at entry, once, and only for the session the click came from, so a delayed call
   can't reuse an older target or take a newer one; a call for a session that is over touches no window. Paste then writes the item
   and takes the clipboard sequence number from that write while the clipboard is still open (no other write, a Toolbelt mail code
-  included, can supply it), hides the flyout only if the click's session is still open (ending it), refocuses the target (up to
-  300 ms) only while no newer flyout has opened, and sends Ctrl+V only if no newer flyout has opened, the target is the foreground
+  included, can supply it), hides the flyout only if the click's session is still open (ending it) and refocuses the target only while no newer
+  flyout has opened, both on the UI thread where the flyout is shown, so a reopen can't fall between the check and the act;
+  it waits up to 300 ms for the target to come to the front, and sends Ctrl+V only if no newer flyout has opened, the target is the foreground
   window and the sequence number is unchanged, checked immediately before sending. Otherwise nothing is sent and a toast says why ("Not pasted… the item is on the
   clipboard: press Ctrl+V"). Accepted limit: `SendInput` goes to the global input queue, so a window that takes the foreground
   between that last check and the keystrokes (a few ms) receives the Ctrl+V. Clip ids use `AUTOINCREMENT` (older tables are rebuilt once, ids and collections kept), so a
@@ -146,7 +147,7 @@ Don't put icons in layers that are transformed by fractional amounts while at re
 - **MD-2** (v0.3) The Media page lists every SMTC session (`GetSessions`), the current one first, each with cover, title, artist, app, progress and its own play/pause/previous/next. Session id = source app id for the first session of that app in the run, then `#2`, `#3`… for later ones; a session keeps
 its id while it lives and an id is never reused in the run (v0.6), so a control from the row of a closed session fails
 ("That player is gone") instead of reaching another player. A session's own event re-reads only that session, and an event
-that changes nothing is not broadcast. Every session has its own event handlers; `SessionsChanged` drops them all and subscribes the new set (covers of gone sessions are forgotten). Events: `media-changed` (the current session changed: the flyout and Overview re-read `media_state`) and `media-sessions-changed` (main re-reads `media_sessions`), both without payload since every window can listen and a cached current session can be stale; only a window's latest answer is applied. `media_sessions` serves the snapshot these events maintain (rebuilt only before the first one). Commands `media_sessions`, `media_control(id, action)`; the current-session commands stay.
+that changes nothing is not broadcast. Every session has its own event handlers; `SessionsChanged` drops them all and subscribes the new set (covers of gone sessions are forgotten). Events: `media-changed` (the current session changed: the flyout and Overview re-read `media_state`) and `media-sessions-changed` (main re-reads `media_sessions`), both without payload since every window can listen and a cached current session can be stale; only a window's latest answer is applied. `media_sessions` reads every session fresh (a cached list could be overwritten by an older, slower refresh). Commands `media_sessions`, `media_control(id, action)`; the current-session commands stay.
 - **MD-3** (v0.4) Seek: the progress bar (Media page, Overview, flyout) is a slider when the session's `can_seek` is true: the
   player reports position control enabled (`IsPlaybackPositionEnabled`) and a non-zero duration, and it is **not a browser**.
   Click or drag; the hover/drag time shows above it; `media_seek(id, position_ms)` (`TryChangePlaybackPositionAsync`, re-checking
@@ -363,7 +364,7 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   `clipboard.json` decrypted plus `clipboard-images\`. Ticking it makes Rust ask first, in a native warning dialog that says the
   export will contain the clipboard history decrypted as plain text; Cancel aborts before anything is written. The snapshot is
   made and filtered in a private staging folder (`%APPDATA%\Toolbelt\export-staging\`, removed on success and failure, retried briefly while a file in it is held; if it
-  still can't be removed the export result and the log say so, and every start removes a leftover `export-staging`), checked,
+  still can't be removed the export result and the log say so, and every start removes a leftover `export-staging`, in setup, after a second launch has handed off to the running one), checked,
   and only then copied (VACUUM INTO) to the destination: unticked, it has no clipboard rows at all; ticked, its rows stay
   encrypted, pre-0.6 plaintext rows whose migration is still pending are sealed in the copy (left out if there's no key), and the
   copy is refused if any plaintext row remains. No secret is read or written: the Gmail app password stays in Credential

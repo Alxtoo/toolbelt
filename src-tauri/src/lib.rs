@@ -168,18 +168,31 @@ pub(crate) fn hide_flyout_now(app: &AppHandle) {
     }
 }
 
-/// R2-01: hides the flyout only if paste `session` is still the open one; returns the `PasteTarget::unchanged` marker.
-/// The lock is held until the hide is queued, so a flyout opening meanwhile is shown after it, never hidden by it.
-/// Off the main thread only (an async command): there `hide` just queues, so the blur handler can't wait on this lock.
-pub(crate) fn hide_flyout_for(app: &AppHandle, session: u64) -> Option<u64> {
-    let st = app.state::<AppState>();
-    let mut p = st.paste.lock().unwrap();
-    let marker = p.finish(session)?;
-    if let Some(w) = app.get_webview_window("flyout") {
-        let _ = w.hide();
-        shown(app, "flyout", false);
+/// R2-01/R3: hides the flyout and refocuses `target` (0: none) only if paste `session` is still the open one; returns
+/// the `PasteTarget::unchanged` marker. Runs on the UI thread, where the flyout is shown (hotkey, tray), so a reopen
+/// can't interleave with the hide or the refocus; a show queued from another thread runs after this and wins focus.
+/// The lock isn't held across `hide`, whose blur handler (hide_flyout_now) takes it.
+pub(crate) async fn hide_flyout_for(app: &AppHandle, session: u64, target: isize) -> Option<u64> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let a = app.clone();
+    let ran = app.run_on_main_thread(move || {
+        let st = a.state::<AppState>();
+        let marker = st.paste.lock().unwrap().finish(session);
+        if let Some(m) = marker {
+            if let Some(w) = a.get_webview_window("flyout") {
+                let _ = w.hide();
+                shown(&a, "flyout", false);
+            }
+            if target != 0 && st.paste.lock().unwrap().unchanged(m) {
+                modules::clipboard::focus(target);
+            }
+        }
+        let _ = tx.send(marker);
+    });
+    if ran.is_err() {
+        return None;
     }
-    Some(marker)
+    rx.await.ok().flatten()
 }
 
 /// R2-04: the open flyout session (0 if none), for a page whose `flyout-shown` listener registered after the event.
@@ -643,10 +656,6 @@ pub fn run() {
         }
     }
     log::init(config::data_dir().join("logs"));
-    // R2-05: an export's staging copy left by a crash or a failed cleanup.
-    if data::remove_staging(&data::staging_dir()).is_err() {
-        crate::logln!("export: a leftover staging copy couldn't be removed");
-    }
     let mut cfg = config::load();
     let mut builder = tauri::Builder::default();
     let mut context = tauri::generate_context!();
@@ -770,6 +779,11 @@ pub fn run() {
             data::log_frontend_error,
         ])
         .setup(move |app| {
+            // R2-05: an export's staging copy left by a crash or a failed cleanup. Here, not before the builder: a second
+            // launch hands off to the running instance before setup, so it can't delete that instance's export (R3-01).
+            if data::remove_staging(&data::staging_dir()).is_err() {
+                crate::logln!("export: a leftover staging copy couldn't be removed");
+            }
             if isolated {
                 for w in app.config().app.windows.clone() {
                     tauri::WebviewWindowBuilder::from_config(app.handle(), &w)?.data_directory(config::data_dir().join("webview2")).build()?;

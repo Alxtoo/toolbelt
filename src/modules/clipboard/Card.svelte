@@ -55,7 +55,8 @@
     list?.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   }
 
-  const paste = (c: Clip) => invoke('clip_paste', { id: c.id, session });
+  // A paste before the session lookup above returned asks for it itself instead of sending 0 (rejected silently).
+  const paste = async (c: Clip) => invoke('clip_paste', { id: c.id, session: session || (session = await invoke<number>('paste_session')) });
   const del = (c: Clip) => invoke('clip_delete', { id: c.id });
   const pin = (c: Clip) => invoke('clip_pin', { id: c.id, pinned: !c.pinned });
 

@@ -438,14 +438,14 @@ pub async fn media_state(app: AppHandle) -> R<Option<NowPlaying>> {
     snapshot(&app)
 }
 
-/// Every media session, the current one first: the snapshot the events maintain (R2-09), rebuilt only before the first.
+/// Every media session, the current one first, read fresh: the events' cached snapshot can be overwritten by an older,
+/// slower refresh (R3-02), and this only runs on the Media page.
 #[tauri::command]
 pub async fn media_sessions(app: AppHandle) -> R<Vec<NowPlaying>> {
     if let Some(f) = fake() {
         return Ok(f);
     }
-    let kept = app.state::<Media>().last.lock().unwrap().as_ref().map(|(_, all)| all.clone());
-    Ok(kept.unwrap_or_else(|| snapshot_all(&app)))
+    Ok(snapshot_all(&app))
 }
 
 /// `action`: play_pause | next | prev, on the session with this id.

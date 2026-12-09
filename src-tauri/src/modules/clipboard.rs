@@ -6,7 +6,7 @@ mod win;
 pub use crypt::Keys;
 #[cfg(test)]
 pub(crate) use crypt::test_keys;
-pub use win::{clear_if_ours, resume_private, shutdown_private, superseded, write, write_private, PrivateWrite};
+pub use win::{clear_if_ours, focus, resume_private, shutdown_private, superseded, write, write_private, PrivateWrite};
 
 use crate::{logln, AppState, Db};
 use rusqlite::types::ValueRef;
@@ -489,12 +489,11 @@ pub async fn clip_paste(app: AppHandle, id: i64, session: u64) -> R<()> {
     let Some(target) = state.paste.lock().unwrap().claim(session) else { return Ok(()) };
     let cap = load(&app.state::<Db>().0.lock().unwrap(), &app.state::<Keys>(), id)?;
     let ours = win::write(&cap)?;
-    let block = match crate::hide_flyout_for(&app, session) {
+    let block = match crate::hide_flyout_for(&app, session, target).await {
         None => Err(win::PasteBlock::Superseded),
         Some(marker) => {
             let unchanged = || state.paste.lock().unwrap().unchanged(marker);
             if target != 0 && unchanged() {
-                win::focus(target);
                 for _ in 0..30 {
                     if win::foreground() == target {
                         break;
