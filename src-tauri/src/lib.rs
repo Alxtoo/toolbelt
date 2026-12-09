@@ -631,33 +631,61 @@ fn save_settings(app: AppHandle, st: State<AppState>, patch: Patch) -> Result<Se
     Ok(settings(&app))
 }
 
-/// The flyout's own header editor (FL-2). The flyout can't call `save_settings` (main-only: it can rewrite every
-/// field); this takes only the flyout's fields, each optional, and refuses an unknown button id or icon size.
-fn flyout_layout(cur: &Config, buttons: Option<BTreeMap<String, bool>>, icon_size: Option<u32>, media: Option<bool>) -> Result<Config, String> {
+/// The flyout's own options editor (FL-2). The flyout can't call `save_settings` (main-only: it can rewrite every
+/// field); this takes only the flyout's fields, each optional, and refuses an unknown button id, icon size, island
+/// style or glow intensity (nothing is saved then).
+#[derive(Default)]
+struct FlyoutLayout {
+    buttons: Option<BTreeMap<String, bool>>,
+    icon_size: Option<u32>,
+    media: Option<bool>,
+    style: Option<String>,
+    stars: Option<bool>,
+    motion: Option<bool>,
+    glow: Option<String>,
+}
+
+fn flyout_layout(cur: &Config, l: FlyoutLayout) -> Result<Config, String> {
     let mut new = cur.clone();
-    if let Some(b) = buttons {
+    if let Some(b) = l.buttons {
         if !b.keys().all(|k| config::FLYOUT_BUTTONS.contains(&k.as_str())) {
             return Err("Not saved: unknown header button".into());
         }
         new.flyout_buttons = b;
     }
-    if let Some(n) = icon_size {
+    if let Some(n) = l.icon_size {
         if !matches!(n, 16 | 20 | 24) {
             return Err("Not saved: icon size must be 16, 20 or 24".into());
         }
         new.flyout_icon_size = n;
     }
-    if let Some(m) = media {
-        new.flyout_media = m;
+    if let Some(s) = l.style {
+        if !config::ISLAND_STYLES.contains(&s.as_str()) {
+            return Err("Not saved: unknown island style".into());
+        }
+        new.island_style = s;
     }
+    if let Some(g) = l.glow {
+        if !config::ISLAND_GLOWS.contains(&g.as_str()) {
+            return Err("Not saved: glow must be subtle, normal or vivid".into());
+        }
+        new.island_glow = g;
+    }
+    new.flyout_media = l.media.unwrap_or(new.flyout_media);
+    new.island_stars = l.stars.unwrap_or(new.island_stars);
+    new.island_motion = l.motion.unwrap_or(new.island_motion);
     Ok(new)
 }
 
 #[tauri::command]
-fn flyout_layout_save(app: AppHandle, st: State<AppState>, buttons: Option<BTreeMap<String, bool>>, icon_size: Option<u32>, media: Option<bool>) -> Result<Settings, String> {
+#[allow(clippy::too_many_arguments)] // the command's optional fields, flat like the other commands' arguments
+fn flyout_layout_save(
+    app: AppHandle, st: State<AppState>, buttons: Option<BTreeMap<String, bool>>, icon_size: Option<u32>, media: Option<bool>, style: Option<String>,
+    stars: Option<bool>, motion: Option<bool>, glow: Option<String>,
+) -> Result<Settings, String> {
     {
         let mut cur = st.config.lock().unwrap(); // same read-modify-write as save_settings: no lost update
-        let new = flyout_layout(&cur, buttons, icon_size, media)?;
+        let new = flyout_layout(&cur, FlyoutLayout { buttons, icon_size, media, style, stars, motion, glow })?;
         config::save(&new)?;
         *cur = new;
     }
@@ -776,6 +804,8 @@ pub fn run() {
             modules::media::media_sessions,
             modules::media::media_control,
             modules::media::media_seek,
+            modules::media::volume::media_volume_get,
+            modules::media::volume::media_volume_set,
             // modules: awake, scratch, ocr, colors
             modules::awake::awake_get,
             modules::awake::awake_set,
@@ -1056,17 +1086,29 @@ mod tests {
         assert_eq!((m.flyout_buttons.get("open"), m.flyout_icon_size, m.flyout_media), (Some(&false), 20, false));
     }
 
-    /// The flyout's narrow save: its three fields only, known button ids and sizes only, nothing else touched.
+    /// The flyout's narrow save: its own fields only, known button ids, sizes, styles and glows only, nothing else touched.
     #[test]
     fn flyout_layout_takes_only_its_fields() {
         let cur = Config { theme: "bold".into(), ..Config::default() };
         let b = BTreeMap::from([("edit".to_string(), true), ("open".to_string(), true), ("ocr".to_string(), false)]);
-        let m = flyout_layout(&cur, Some(b.clone()), Some(24), Some(true)).unwrap();
+        let m = flyout_layout(&cur, FlyoutLayout { buttons: Some(b.clone()), icon_size: Some(24), media: Some(true), ..Default::default() }).unwrap();
         assert_eq!((&m.flyout_buttons, m.flyout_icon_size, m.flyout_media, m.theme.as_str()), (&b, 24, true, "bold"));
-        let m = flyout_layout(&cur, None, Some(16), None).unwrap();
+        let m = flyout_layout(&cur, FlyoutLayout { icon_size: Some(16), ..Default::default() }).unwrap();
         assert_eq!((m.flyout_icon_size, m.flyout_buttons.len(), m.flyout_media), (16, 0, cur.flyout_media), "only the given field");
-        assert!(flyout_layout(&cur, Some(BTreeMap::from([("hotkey".to_string(), true)])), None, None).is_err(), "unknown button");
-        assert!(flyout_layout(&cur, None, Some(17), None).is_err(), "unknown size");
-        assert!(flyout_layout(&cur, None, Some(0), Some(true)).is_err(), "nothing applied when one field is refused");
+        assert_eq!(m.island_style, "cover", "the island look untouched");
+        let look = FlyoutLayout { style: Some("sunset".into()), stars: Some(false), motion: Some(false), glow: Some("vivid".into()), ..Default::default() };
+        let m = flyout_layout(&cur, look).unwrap();
+        assert_eq!((m.island_style.as_str(), m.island_stars, m.island_motion, m.island_glow.as_str()), ("sunset", false, false, "vivid"));
+        assert_eq!((m.flyout_icon_size, m.theme.as_str()), (cur.flyout_icon_size, "bold"));
+        let refused = |l: FlyoutLayout| flyout_layout(&cur, l).is_err();
+        assert!(refused(FlyoutLayout { buttons: Some(BTreeMap::from([("hotkey".to_string(), true)])), ..Default::default() }), "unknown button");
+        assert!(refused(FlyoutLayout { icon_size: Some(17), ..Default::default() }), "unknown size");
+        assert!(refused(FlyoutLayout { icon_size: Some(0), media: Some(true), ..Default::default() }), "nothing applied when one field is refused");
+        for bad in ["", "Cover", "plaid", "night "] {
+            assert!(refused(FlyoutLayout { style: Some(bad.into()), stars: Some(false), ..Default::default() }), "style {bad:?}");
+        }
+        for bad in ["", "max", "Vivid"] {
+            assert!(refused(FlyoutLayout { glow: Some(bad.into()), ..Default::default() }), "glow {bad:?}");
+        }
     }
 }

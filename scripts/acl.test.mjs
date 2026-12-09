@@ -12,7 +12,7 @@ const main = json('capabilities/main.json');
 const flyoutCommands = [
   'get_settings', 'flyout_layout_save', 'open_main', 'hide_flyout', 'paste_session', 'clip_list', 'clip_delete', 'clip_pin', 'clip_paste',
   'timer_list', 'timer_add', 'timer_create', 'timer_cancel', 'timer_dismiss', 'mail_status', 'mail_copy',
-  'media_state', 'media_play_pause', 'media_next', 'media_prev', 'media_seek', 'awake_get', 'awake_set', 'ocr_start', 'color_start',
+  'media_state', 'media_play_pause', 'media_next', 'media_prev', 'media_seek', 'media_volume_get', 'media_volume_set', 'awake_get', 'awake_set', 'ocr_start', 'color_start',
   'convert_history', 'convert_record', 'log_frontend_error',
 ];
 
@@ -33,7 +33,7 @@ test('only the flyout UI command surface is granted; no broad plugin authority',
   assert.deepEqual(main.windows, ['main']);
   assert.deepEqual(flyout.permissions.filter((p) => !p.startsWith('core:')).sort(), flyoutCommands.map(permission).sort());
   assert.deepEqual(main.permissions.filter((p) => !p.startsWith('core:')).sort(),
-    commands.filter((c) => !['hide_flyout', 'paste_session', 'clip_paste', 'flyout_layout_save'].includes(c)).map(permission).sort());
+    commands.filter((c) => !['hide_flyout', 'paste_session', 'clip_paste', 'flyout_layout_save', 'media_volume_get', 'media_volume_set'].includes(c)).map(permission).sort());
   for (const c of [flyout, main]) {
     assert.equal(c.remote, undefined);
     assert.ok(c.permissions.every((p) => p.startsWith('allow-') || /^core:(app|event|window):allow-/.test(p)));

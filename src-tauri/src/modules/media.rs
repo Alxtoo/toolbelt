@@ -1,5 +1,7 @@
 //! Media now-playing (M4): Windows SMTC (GlobalSystemMediaTransportControls), event-driven, no polling.
 
+pub mod volume;
+
 use crate::AppState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

@@ -5,7 +5,7 @@
   import { icons, type IconName } from './icons';
 
   type IconNode = [string, Record<string, string>][];
-  const data = import.meta.glob<{ node: IconNode }>('/node_modules/@lucide/svelte/dist/icons/{alarm-clock,arrow-left-right,book-open,check,clipboard,clock,code,coffee,columns-2,copy,download,eighth-notes,external-link,eye-off,file-text,files,folder,grip-vertical,image,info,key-round,layout-dashboard,mail,notebook-pen,palette,panel-left-close,panel-left-open,pause,pencil,pin,pipette,play,plus,rectangle-horizontal,refresh-cw,save,scan-text,settings,shield-check,skip-back,skip-forward,sliders-horizontal,text-align-start,x}.svelte', {
+  const data = import.meta.glob<{ node: IconNode }>('/node_modules/@lucide/svelte/dist/icons/{alarm-clock,arrow-left-right,book-open,check,clipboard,clock,code,coffee,columns-2,copy,download,eighth-notes,external-link,eye-off,file-text,files,folder,grip-vertical,image,info,key-round,layout-dashboard,mail,notebook-pen,palette,panel-left-close,panel-left-open,pause,pencil,pin,pipette,play,plus,rectangle-horizontal,refresh-cw,save,scan-text,settings,shield-check,skip-back,skip-forward,sliders-horizontal,text-align-start,volume-1,volume-2,volume-x,x}.svelte', {
     import: '__iconData',
     eager: true,
   });

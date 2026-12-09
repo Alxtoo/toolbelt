@@ -5,9 +5,10 @@
   // over the whole top of the flyout (the header buttons fade away behind it; the content below is pushed down): the
   // item in detail with its controls (a track: cover, title, progress, previous / play-pause / next; a timer: countdown
   // and cancel; an alarm: Dismiss; a code: copy), plus a compact media row when something plays and the island holds
-  // something else. Its glows take the cover's colours. Click on the pill or the bubble's title: that page in the main
-  // window. Priority and palette: lib/island.ts. Motion only on change or while open, none in a hidden window or with
-  // reduced motion.
+  // something else, and a volume pop-up for the playing app. Its background is a style picked in FL-2 (the cover's
+  // colours, the blurred cover, Night, Aurora, Sunset, Ocean, Mono glass). Click on the pill or the bubble's title: that
+  // page in the main window. Priority and palettes: lib/island.ts. Motion only on change or while open, none in a hidden
+  // window or with reduced motion.
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount, type Snippet } from 'svelte';
@@ -18,11 +19,16 @@
   import Digits from './Digits.svelte';
   import Icon from './Icon.svelte';
   import Marquee from './Marquee.svelte';
-  import { dim, glows, NIGHT, pick, type IslandItem } from './island';
+  import { BASES, dim, GLOW_LEVELS, glows, hues, pick, scene, VEIL, type IslandItem } from './island';
+  import { latest } from './latest';
+  import type { Settings } from './types';
 
   // size: the header's icon size (the pill is as tall as the header buttons, --hb). mediaCard: the flyout's own
-  // "Now playing" card is on, so the track isn't repeated here. children: the header's buttons, right of the pill.
-  let { show, size = 20, mediaCard = false, children }: { show: (module: string) => boolean; size?: number; mediaCard?: boolean; children?: Snippet } = $props();
+  // "Now playing" card is on, so the track isn't repeated here. look: the settings with the island's style fields.
+  // children: the header's buttons, right of the pill.
+  let { show, size = 20, mediaCard = false, look = null, children }: {
+    show: (module: string) => boolean; size?: number; mediaCard?: boolean; look?: Settings | null; children?: Snippet;
+  } = $props();
   let timers = $state<Timer[]>([]);
   let codes = $state<Code[]>([]);
   let np = $state<NowPlaying | null>(null);
@@ -89,15 +95,21 @@
   let fullH = $state(0);
   const width = $derived(Math.min(natural, room));
 
-  // The glows: the cover's colours (sampled once per cover on a tiny canvas), else the item's state colour over the
-  // night palette, else the night palette.
-  let coverGlows = $state<string[] | null>(null);
+  // The background (FL-2): the style's base gradient and three glows. Cover glow: the cover's colours (sampled once per
+  // cover on a tiny canvas); Blurred cover: the cover itself under a dark veil; both are Night without a cover. A timer,
+  // code or alarm puts its state colour first. Glow intensity sets the glows' brightness (or the veil's darkness).
+  const style = $derived(look?.island_style ?? 'cover');
+  const level = $derived(look?.island_glow ?? 'normal');
+  const art = $derived(item?.kind === 'media' ? (np?.cover ?? null) : null);
+  const blurred = $derived(style === 'blur' && !!art);
+  const base = $derived(hues(scene(style), level));
+  let coverPx = $state<Uint8ClampedArray | null>(null);
   let sampled: string | null = null;
   $effect(() => {
     const src = np?.cover ?? null;
     if (src === sampled) return;
     sampled = src;
-    coverGlows = null;
+    coverPx = null;
     if (!src) return;
     const img = new Image();
     img.onload = () => {
@@ -107,15 +119,94 @@
         c.width = c.height = 24;
         const g = c.getContext('2d', { willReadFrequently: true })!;
         g.drawImage(img, 0, 0, 24, 24);
-        coverGlows = glows(g.getImageData(0, 0, 24, 24).data);
+        coverPx = g.getImageData(0, 0, 24, 24).data;
       } catch {
-        coverGlows = null; // a tainted or broken image: the night palette
+        coverPx = null; // a tainted or broken image: the style's own palette
       }
     };
     img.src = src;
   });
   const STATE = { alarm: [239, 90, 90], code: [52, 211, 120], timer: [242, 179, 61] } as const;
-  const palette = $derived(item?.kind === 'media' ? (coverGlows ?? NIGHT) : item ? [dim([...STATE[item.kind]]), NIGHT[0], NIGHT[1]] : NIGHT);
+  const palette = $derived(
+    item && item.kind !== 'media' ? [dim([...STATE[item.kind]], GLOW_LEVELS[level]), base[0], base[1]]
+    : style === 'cover' && art && coverPx ? glows(coverPx, GLOW_LEVELS[level], base)
+    : base,
+  );
+
+  // Volume (MD-5): the playing app's own volume, else the system's (Rust decides; `target` says which). The speaker
+  // button opens a slider pop-up over the controls; it closes after 3 s without interaction, on Esc, or with the bubble.
+  type Volume = { level: number; muted: boolean; target: 'app' | 'system'; app_name: string };
+  let vol = $state<Volume | null>(null);
+  let volOpen = $state(false);
+  let volIdle: number | undefined;
+  let holding = false;
+  let speakerEl = $state<HTMLButtonElement>();
+  let rangeEl = $state<HTMLInputElement>();
+  const volName = $derived(vol?.target === 'app' ? vol.app_name || 'App' : 'System');
+  const speaker = $derived(!vol || vol.muted || vol.level === 0 ? 'volume-x' : vol.level < 50 ? 'volume-1' : 'volume-2');
+  // Read when the bubble opens on a track, and when the player changes.
+  const volKey = $derived(down && item?.kind === 'media' && np ? np.id : null);
+  $effect(() => {
+    if (!volKey) return;
+    invoke<Volume>('media_volume_get').then((v) => volKey && (vol = v), () => (vol = null));
+  });
+  $effect(() => {
+    if (!down) closeVol(false);
+  });
+  const setVol = (args: { level?: number; muted?: boolean }) =>
+    invoke<Volume>('media_volume_set', args).then(
+      // While the slider moves, it keeps its own level (a reply can be older than the thumb).
+      (v) => (vol = volOpen && args.level !== undefined && vol ? { ...v, level: vol.level } : v),
+      (e) => (error = String(e)),
+    );
+  const pushLevel = latest((level: number) => setVol(level > 0 ? { level, muted: false } : { level }), 50); // ≤ 20 calls/s
+  function setLevel(level: number) {
+    if (!vol) return;
+    level = Math.max(0, Math.min(100, Math.round(level)));
+    vol = { ...vol, level, muted: level > 0 ? false : vol.muted };
+    pushLevel(level);
+    poke();
+  }
+  function poke() {
+    clearTimeout(volIdle);
+    volIdle = window.setTimeout(() => (holding ? poke() : closeVol(true)), 3000);
+  }
+  function openVol(focus: boolean) {
+    volOpen = true;
+    poke();
+    if (focus) requestAnimationFrame(() => rangeEl?.focus());
+  }
+  function closeVol(refocus: boolean) {
+    clearTimeout(volIdle);
+    if (!volOpen) return;
+    const inside = !!rangeEl?.parentElement?.contains(document.activeElement);
+    volOpen = false;
+    if (refocus && inside) requestAnimationFrame(() => speakerEl?.focus());
+  }
+  function volKeys(e: KeyboardEvent) {
+    e.stopPropagation(); // the clip list's window shortcuts and the flyout's Esc stay out of it
+    const step = { ArrowUp: 5, ArrowRight: 5, ArrowDown: -5, ArrowLeft: -5 }[e.key];
+    if (e.key === 'Escape') closeVol(true);
+    else if (step && e.target === rangeEl) setLevel(vol!.level + step);
+    else return poke();
+    e.preventDefault();
+  }
+  const hold = () => {
+    holding = true;
+    poke();
+    window.addEventListener('pointerup', () => ((holding = false), poke()), { once: true });
+  };
+  // Wheel over the speaker or the slider: ±5 (non-passive, so the flyout doesn't scroll).
+  function wheel(node: HTMLElement) {
+    const on = (e: WheelEvent) => {
+      if (!vol || !e.deltaY) return;
+      e.preventDefault();
+      if (!volOpen) openVol(false);
+      setLevel(vol.level + (e.deltaY < 0 ? 5 : -5));
+    };
+    node.addEventListener('wheel', on, { passive: false });
+    return { destroy: () => node.removeEventListener('wheel', on) };
+  }
 
   const act = (cmd: Control) => control(cmd).then(() => (error = ''), (e) => (error = String(e)));
   const page = () => item && invoke('open_main', { view: item.view });
@@ -131,7 +222,7 @@
     const reset = () => (clearTimeout(grace), (hover = focus = expanded = false), (error = ''));
     const uns = [listen('timers-changed', loadTimers), listen('mail-changed', loadMail), listen('flyout-shown', () => (loadTimers(), loadMail(), reset()))];
     const stop = track((v) => ((np = v), (now = Date.now())));
-    return () => (uns.forEach((u) => u.then((f) => f())), stop(), clearTimeout(closeTimer), clearTimeout(grace));
+    return () => (uns.forEach((u) => u.then((f) => f())), stop(), clearTimeout(closeTimer), clearTimeout(grace), clearTimeout(volIdle));
   });
   // Countdown, code expiry and the track's progress: tick only while a timer runs, a code is still valid or the bubble
   // shows a playing track (and the flyout is shown). A boolean, so the ticker restarts only when it flips.
@@ -145,11 +236,15 @@
 <header class:down style:--hb="{size + 10}px" bind:clientWidth={headerW}>
   {#if item}
     <!-- First in the DOM (Tab: pill -> bubble -> header buttons); positioned over the header row. -->
-    <div class="island {item.kind}" class:open class:down class:detail role="group" aria-label={item.long} bind:this={islandEl}
+    <div class="island {item.kind} s-{blurred ? 'blur' : scene(style)}" class:open class:down class:detail class:stars={look?.island_stars ?? true}
+      class:still={!(look?.island_motion ?? true)} role="group" aria-label={item.long} bind:this={islandEl}
       style:width="{down ? headerW - 16 : width}px" style:height={down ? `${Math.max(fullH, size + 10)}px` : null}
-      style:--g1={palette[0]} style:--g2={palette[1]} style:--g3={palette[2]} style:--fw="{headerW - 16}px"
+      style:--g1={palette[0]} style:--g2={palette[1]} style:--g3={palette[2]} style:--fw="{headerW - 16}px" style:--base={BASES[scene(style)]}
       onpointerenter={() => (hover = true)} onpointerleave={() => (hover = false)} onfocusin={focusin} onfocusout={focusout}>
-      <span class="glass" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="glass" aria-hidden="true">
+        {#if blurred}<img class="art" src={art} alt="" /><span class="veil" style:--veil={VEIL[level]}></span>{/if}
+        <i></i><i></i><i></i>
+      </span>
       <span class="inner" bind:clientWidth={natural} style:max-width="{open ? room : Math.min(room, COMPACT_MAX)}px">
         <button class="main" title={detail ? undefined : item.long} aria-label="{item.long}: open" aria-expanded={detail ? down : undefined} aria-controls={detail ? 'island-card' : undefined} onclick={page}>
           {@render glyph(size)}
@@ -245,7 +340,27 @@
     </span>
   </button>
   {#if np.timeline}<div class="progress rise" style:--i="3"><Progress {np} {now} onerror={(e) => (error = e)} /></div>{/if}
-  <div class="transport pop" style:--i="4">{@render controls(np, true)}</div>
+  <div class="transport pop" class:vol-open={volOpen && vol} style:--i="4">
+    {@render controls(np, true)}
+    {#if vol}
+      <button class="ctl speaker" bind:this={speakerEl} title="Volume · {volName} {vol.muted ? 'muted' : `${vol.level}%`}" aria-label="Volume ({volName})"
+        aria-expanded={volOpen} aria-controls="island-volume" onclick={(e) => (volOpen ? closeVol(false) : openVol(true))} use:wheel>
+        <Icon name={speaker} size={18} />
+      </button>
+    {/if}
+    {#if volOpen && vol}
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keys and pointer only keep it open / close it) -->
+      <div class="volume" id="island-volume" role="group" aria-label="{volName} volume" onkeydown={volKeys} onpointerdown={hold} onpointermove={poke} use:wheel>
+        <button class="ctl" title={vol.muted ? 'Unmute' : 'Mute'} aria-label="Mute {volName}" aria-pressed={vol.muted}
+          onclick={() => (poke(), setVol({ muted: !vol!.muted }))}>
+          <Icon name={speaker} size={18} />
+        </button>
+        <input type="range" min="0" max="100" step="1" value={vol.level} bind:this={rangeEl} class:muted={vol.muted} style:--v="{vol.level}%"
+          aria-label="{volName} volume" aria-valuetext="{vol.level}%{vol.muted ? ', muted' : ''}" oninput={(e) => setLevel(+e.currentTarget.value)} />
+        <span class="pct"><span class="who ellipsis">{volName}</span> {vol.level}%</span>
+      </div>
+    {/if}
+  </div>
 {/snippet}
 
 <style>
@@ -283,7 +398,7 @@
     --focus: #8ab4ff; --card-hover: rgb(255 255 255 / 0.1); --tip: #000d;
     position: absolute; z-index: 2; left: 8px; top: 8px; height: var(--hb); overflow: hidden; isolation: isolate;
     border-radius: calc(var(--hb) / 2); color: var(--text);
-    background: linear-gradient(165deg, rgb(22 24 52 / 0.95), rgb(9 10 24 / 0.96) 55%, rgb(4 5 10 / 0.97));
+    background: var(--base); /* the style's dark gradient (lib/island.ts BASES) */
     backdrop-filter: blur(18px) saturate(1.5);
     box-shadow: 0 0 0 0 transparent;
     transition: width 280ms var(--settle), height 280ms var(--settle), border-radius 280ms var(--settle), box-shadow 280ms ease-out;
@@ -300,8 +415,9 @@
   }
   .island:has(.main:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-  /* Night glass: soft blurred glows (the cover's colours, or violet / blue / teal) and a few faint stars. A hint on the
-     pill; full and slowly drifting while open (and shown, and motion allowed): no animation runs while it's closed. */
+  /* Night glass: soft blurred glows (the cover's colours, or the style's hues) and a few faint stars (`stars`). A hint on
+     the pill; full and slowly drifting while open (and shown, motion allowed and not `still`): no animation runs while
+     it's closed. */
   .glass { position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none; opacity: 0.5; transition: opacity 300ms ease-out; }
   .island.detail:hover .glass { opacity: 0.75; }
   .down .glass { opacity: 1; }
@@ -310,9 +426,32 @@
   .glass i:nth-child(1) { --g: var(--g1); left: -20%; top: -70%; width: 78%; height: 190%; }
   .glass i:nth-child(2) { --g: var(--g2); right: -22%; top: -50%; width: 66%; height: 170%; opacity: 0.9; animation-name: drift2; animation-duration: 23s; }
   .glass i:nth-child(3) { --g: var(--g3); left: 18%; bottom: -95%; width: 72%; height: 160%; opacity: 0.8; animation-name: drift3; animation-duration: 29s; }
-  /* Glass sheen: a faint light on the top half. */
-  .glass::before { content: ''; position: absolute; inset: 0; z-index: 1; border-radius: inherit; background: linear-gradient(rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.02) 40%, transparent 60%); }
-  .down .glass i { animation-play-state: running; }
+  /* Glass sheen: a faint light on the top half (its top alpha is SHEEN in lib/island.ts: the contrast test counts it). */
+  .glass::before { content: ''; position: absolute; inset: 0; z-index: 1; border-radius: inherit; background: linear-gradient(rgb(255 255 255 / 0.05), rgb(255 255 255 / 0.015) 40%, transparent 60%); }
+  .island.down:not(.still) :is(.glass i, .art) { animation-play-state: running; }
+  /* Aurora: three long ribbons across, tilted. */
+  .s-aurora .glass i:nth-child(1) { left: -30%; top: -45%; width: 150%; height: 90%; rotate: -9deg; }
+  .s-aurora .glass i:nth-child(2) { left: -15%; right: auto; top: 18%; width: 140%; height: 70%; rotate: -5deg; }
+  .s-aurora .glass i:nth-child(3) { left: -25%; bottom: -60%; width: 150%; height: 100%; rotate: -12deg; }
+  /* Sunset: the warm light low on the left, pink right, purple overhead. */
+  .s-sunset .glass i:nth-child(1) { left: -25%; top: auto; bottom: -80%; width: 95%; height: 190%; }
+  .s-sunset .glass i:nth-child(2) { right: -25%; top: -20%; width: 70%; height: 180%; }
+  .s-sunset .glass i:nth-child(3) { left: 20%; bottom: auto; top: -110%; width: 80%; height: 170%; }
+  /* Ocean: deep blue from above, cyan rising from below. */
+  .s-ocean .glass i:nth-child(1) { left: -15%; top: -90%; width: 110%; height: 180%; }
+  .s-ocean .glass i:nth-child(2) { right: -20%; top: auto; bottom: -95%; width: 80%; height: 180%; }
+  .s-ocean .glass i:nth-child(3) { left: -20%; bottom: -70%; width: 70%; height: 150%; }
+  /* Mono glass: graphite, only a soft neutral sheen. */
+  .s-mono .glass i:nth-child(1) { left: -10%; top: -110%; width: 120%; height: 190%; }
+  .s-mono .glass i:nth-child(3) { opacity: 0.5; }
+  /* Blurred cover: the cover itself, scaled up and heavily blurred, under a dark veil (VEIL in lib/island.ts). */
+  .art {
+    position: absolute; left: -25%; top: -60%; width: 150%; height: 220%; object-fit: cover; filter: blur(26px) saturate(1.4);
+    animation: drift-art 31s ease-in-out infinite alternate paused;
+  }
+  .veil { position: absolute; inset: 0; background: linear-gradient(rgb(8 9 20 / var(--veil)), rgb(8 9 20 / calc(var(--veil) + 0.1))); }
+  .s-blur .glass i { display: none; }
+  @keyframes drift-art { to { transform: translate(-6%, 5%) scale(1.12); } }
   .glass::after {
     content: ''; position: absolute; inset: 0; opacity: 0; transition: opacity 400ms ease-out;
     background:
@@ -323,7 +462,7 @@
       radial-gradient(circle at 91% 84%, rgb(255 255 255 / 0.3) 0 0.5px, transparent 1.2px),
       radial-gradient(circle at 52% 90%, rgb(255 255 255 / 0.3) 0 0.5px, transparent 1.2px);
   }
-  .down .glass::after { opacity: 1; }
+  .island.down.stars .glass::after { opacity: 1; }
   @keyframes drift1 { to { transform: translate(28%, 14%) scale(1.15); } }
   @keyframes drift2 { to { transform: translate(-24%, 18%) scale(0.88); } }
   @keyframes drift3 { to { transform: translate(-20%, -16%) scale(1.2); } }
@@ -424,12 +563,42 @@
   .mini-title:hover { background: none; text-decoration: underline; text-decoration-color: rgb(var(--ink) / 0.35); }
   .error { color: var(--red); font-size: 11px; }
 
+  /* Volume: a speaker at the transport's right; its pop-up covers the row (the controls fade under it) and pops out
+     from the speaker with the island's bubbly spring. */
+  .transport { position: relative; }
+  .speaker { position: absolute; right: 0; top: 50%; translate: 0 -50%; color: var(--muted); }
+  .speaker:hover { color: var(--text); }
+  .transport :global(.controls), .speaker { transition: opacity 140ms ease-out; }
+  .vol-open :global(.controls), .vol-open .speaker { opacity: 0; visibility: hidden; }
+  .volume {
+    position: absolute; inset: 0 0 0 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 3px;
+    border-radius: 20px; background: rgb(255 255 255 / 0.09); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1);
+    transform-origin: calc(100% - 18px) 50%; animation: vol-pop 420ms var(--spring-pop);
+  }
+  @keyframes vol-pop { from { opacity: 0; transform: scale(0.3, 0.7); } }
+  .volume input {
+    flex: 1; min-width: 0; height: 22px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; appearance: none; cursor: pointer;
+  }
+  .volume input::-webkit-slider-runnable-track {
+    height: 4px; border-radius: 2px; background: linear-gradient(to right, rgb(255 255 255 / 0.9) var(--v), rgb(255 255 255 / 0.18) var(--v));
+  }
+  .volume input.muted::-webkit-slider-runnable-track { background: linear-gradient(to right, rgb(255 255 255 / 0.35) var(--v), rgb(255 255 255 / 0.14) var(--v)); }
+  .volume input::-webkit-slider-thumb {
+    appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.45);
+    transition: transform 120ms ease-out;
+  }
+  .volume input:hover::-webkit-slider-thumb { transform: scale(1.15); }
+  .volume input:focus-visible { outline: none; }
+  .volume input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .pct { flex: none; display: flex; gap: 4px; max-width: 40%; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .who { min-width: 0; max-width: 72px; }
+
   /* A hidden window: nothing moves. Reduced motion: a plain fade, no spring, no stagger, no drift. */
   :global(:root[data-hidden]) :is(.island, .grow, .buttons, .inner, .full, .glass) { transition: none; }
   :global(:root[data-hidden]) .glass::after { transition: none; }
-  :global(:root[data-hidden]) :is(.glass i, .pop, .rise) { animation: none; }
+  :global(:root[data-hidden]) :is(.glass i, .art, .pop, .rise, .volume) { animation: none; }
   @media (prefers-reduced-motion: reduce) {
     .island, .island.open, .island.down, .grow, .down .grow, .buttons, .down .buttons { transition: none; }
-    .glass i, .down .pop, .down .rise { animation: none; }
+    .glass i, .art, .down .pop, .down .rise, .volume { animation: none; }
   }
 </style>

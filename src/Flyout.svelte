@@ -5,7 +5,7 @@
   import Icon from './lib/Icon.svelte';
   import FlyoutLayout from './lib/FlyoutLayout.svelte';
   import Island from './lib/Island.svelte';
-  import { applyLook, enabled, HEADER_BUTTONS, headerButton, type Settings } from './lib/types';
+  import { applyLook, enabled, HEADER_BUTTONS, headerButton, type FlyoutField, type Settings } from './lib/types';
   import AwakeToggle from './modules/awake/Toggle.svelte';
   import ClipboardCard from './modules/clipboard/Card.svelte';
   import MailCard from './modules/mail/Card.svelte';
@@ -28,8 +28,10 @@
   // flyout can't call save_settings). The change shows at once; a refused one is put back.
   let editing = $state(false);
   let layoutErr = $state('');
-  const ARG = { flyout_buttons: 'buttons', flyout_icon_size: 'iconSize', flyout_media: 'media' } as const;
-  async function setLayout(field: keyof typeof ARG, value: Settings[keyof typeof ARG]) {
+  const ARG = {
+    flyout_buttons: 'buttons', flyout_icon_size: 'iconSize', flyout_media: 'media', island_style: 'style', island_stars: 'stars', island_motion: 'motion', island_glow: 'glow',
+  } as const satisfies Record<FlyoutField, string>;
+  async function setLayout<F extends FlyoutField>(field: F, value: Settings[F]) {
     if (!settings) return;
     const before = $state.snapshot(settings[field]);
     settings = { ...settings, [field]: value };
@@ -138,7 +140,7 @@
 <div class="panel" class:opening>
   <!-- The header (the island at its left, its expanded card under it), then the edit sheet, the "Now playing" card if
        on, the code | timer tiles and the clipboard list filling the rest. -->
-  <Island show={on} {size} {mediaCard}>
+  <Island show={on} {size} {mediaCard} look={settings}>
     {#if on('ocr') && btn('ocr')}<button title="Copy text from screen" aria-label="Copy text from screen" onclick={() => invoke('ocr_start')}><Icon name="scan-text" {size} /></button>{/if}
     {#if on('colors') && btn('colors')}<button title="Pick a color" aria-label="Pick a color" onclick={() => invoke('color_start')}><Icon name="pipette" {size} /></button>{/if}
     {#if on('awake') && btn('awake')}<AwakeToggle {size} />{/if}

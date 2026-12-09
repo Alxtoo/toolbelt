@@ -1,7 +1,7 @@
 // node --test scripts/ : the flyout island's priority (src/lib/island.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GLOW_MAX, NIGHT, glows, luminance, pick } from '../src/lib/island.ts';
+import { GLOW_LEVELS, GLOW_MAX, ISLAND_STYLES, MUTED, NIGHT, SHEEN, VEIL, glows, hues, luminance, pick, scene } from '../src/lib/island.ts';
 import { left, urgent } from '../src/modules/timers/types.ts';
 
 const now = 1_000_000_000;
@@ -62,4 +62,28 @@ test('glows: dominant cover colours, dimmed for contrast', () => {
   for (const c of [...g, ...NIGHT]) assert.ok(luminance(parse(c)) <= GLOW_MAX + 0.002, `${c} dark enough for white text`);
   assert.deepEqual(glows(px([[0, 0, 0], 20])), NIGHT, 'a black cover: the night palette');
   assert.deepEqual(glows([]), NIGHT, 'no pixels');
+});
+
+test('every island style and intensity keeps white and muted text AA over its brightest spot', () => {
+  const parse = (s) => s.match(/\d+/g).map(Number);
+  // Over a colour: the sheen (white at SHEEN alpha) on top, the worst case at the island's top edge.
+  const lit = (c) => c.map((x) => x * (1 - SHEEN) + 255 * SHEEN);
+  const contrast = (fg, bg) => (luminance(fg) + 0.05) / (luminance(bg) + 0.05);
+  const ok = (bg, what) => {
+    assert.ok(contrast(MUTED, lit(bg)) >= 4.5, `${what}: muted ${contrast(MUTED, lit(bg)).toFixed(2)}`);
+    assert.ok(contrast([243, 244, 248], lit(bg)) >= 4.5, `${what}: text`);
+  };
+  for (const level of Object.keys(GLOW_LEVELS)) {
+    for (const [id] of ISLAND_STYLES) for (const c of hues(scene(id), level)) ok(parse(c), `${id} ${level} ${c}`);
+    // Cover glows: any cover colour, white included, dimmed to the level.
+    for (const c of glows([255, 255, 255, 255, 255, 240, 0, 255, 0, 255, 255, 255], GLOW_LEVELS[level])) ok(parse(c), `cover ${level} ${c}`);
+    // Blurred cover: a white area of the image under the veil (rgb 8 9 20 at VEIL alpha).
+    const a = VEIL[level];
+    ok([8, 9, 20].map((v) => 255 * (1 - a) + v * a), `blur ${level}`);
+  }
+  assert.ok(GLOW_LEVELS.subtle < GLOW_LEVELS.normal && GLOW_LEVELS.normal < GLOW_LEVELS.vivid);
+  assert.deepEqual(scene('cover'), 'night', 'the cover styles fall back to Night');
+  assert.deepEqual(scene('blur'), 'night');
+  assert.equal(GLOW_MAX, GLOW_LEVELS.normal);
+  assert.deepEqual(glows([], GLOW_LEVELS.vivid, hues('ocean', 'vivid')), hues('ocean', 'vivid'), 'no cover: the given fallback');
 });

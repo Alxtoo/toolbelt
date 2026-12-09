@@ -45,6 +45,9 @@ export const icons = {
   full: 'rectangle-horizontal',
   customize: 'sliders-horizontal',
   info: 'info',
+  'volume-2': 'volume-2',
+  'volume-1': 'volume-1',
+  'volume-x': 'volume-x',
 } as const;
 
 export type IconName = keyof typeof icons;

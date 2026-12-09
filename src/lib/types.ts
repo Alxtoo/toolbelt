@@ -1,3 +1,4 @@
+import type { GlowLevel, IslandStyle } from './island';
 import type { OverviewItem } from './layout';
 
 export interface Settings {
@@ -19,6 +20,11 @@ export interface Settings {
   flyout_icon_size: 16 | 20 | 24;
   /** The "Now playing" card in the flyout. */
   flyout_media: boolean;
+  /** The flyout island's background (lib/island.ts ISLAND_STYLES), its stars, glow drift and glow intensity. */
+  island_style: IslandStyle;
+  island_stars: boolean;
+  island_motion: boolean;
+  island_glow: GlowLevel;
   /** The window has a Windows backdrop to show through (output only). */
   glass?: boolean;
   /** The color mode in effect, "system" resolved (output only). */
@@ -28,6 +34,9 @@ export interface Settings {
   /** Config field -> why that hotkey isn't registered (output only). */
   hotkey_errors?: Record<string, string>;
 }
+
+/** The flyout's options (FL-2): saved by Settings, or by the flyout's Edit sheet through `flyout_layout_save`. */
+export type FlyoutField = 'flyout_buttons' | 'flyout_icon_size' | 'flyout_media' | 'island_style' | 'island_stars' | 'island_motion' | 'island_glow';
 
 /** Applies the look to this window: `data-theme` + `data-mode` pick the token set, `data-glass` the translucent page. */
 export function applyLook(s: Settings) {

@@ -5,7 +5,7 @@
   import Icon from './lib/Icon.svelte';
   import { pieceOf } from './lib/layout';
   import { settingsTab, showTab } from './lib/settingsTab.svelte';
-  import type { Settings } from './lib/types';
+  import type { FlyoutField, Settings } from './lib/types';
   import { listen } from '@tauri-apps/api/event';
   import { invalid, merge } from './lib/autosave';
   import { saveSettings } from './lib/settings';
@@ -118,7 +118,7 @@
   const tabs = [
     ['general', 'General', ['history_limit', 'start_with_windows']],
     ['appearance', 'Appearance', ['theme', 'mode']],
-    ['flyout', 'Flyout', ['flyout_buttons', 'flyout_icon_size', 'flyout_media']],
+    ['flyout', 'Flyout', ['flyout_buttons', 'flyout_icon_size', 'flyout_media', 'island_style', 'island_stars', 'island_motion', 'island_glow']],
     ['modules', 'Modules', ['modules', 'overview']],
     ['shortcuts', 'Shortcuts', ['hotkey', 'ocr_hotkey', 'color_hotkey']],
     ['gmail', 'Gmail', []],
@@ -135,8 +135,7 @@
     showTab(tabs[i][0]);
     document.getElementById(`tab-${tabs[i][0]}`)?.focus();
   }
-  type FlyoutField = 'flyout_buttons' | 'flyout_icon_size' | 'flyout_media';
-  const setFlyout = (field: FlyoutField, value: Settings[FlyoutField]) => ((s![field] = value as never), edit(field));
+  const setFlyout = <F extends FlyoutField>(field: F, value: Settings[F]) => ((s![field] = value), edit(field));
 
   // Settings → Modules: one line on what each module does (by id, so a new module only needs its modules.ts line).
   const blurbs: Record<string, string> = {
@@ -278,6 +277,8 @@
         {@render err('flyout_buttons')}
         {@render err('flyout_icon_size')}
         {@render err('flyout_media')}
+        {@render err('island_style')}
+        {@render err('island_glow')}
       </section>
     {:else if tab === 'modules'}
       <section class="settings wide">

@@ -32,10 +32,34 @@ pub struct Config {
     /// The "Now playing" card in the flyout (the media module must be on too). Off by default: the island expands into
     /// the track's card on hover instead.
     pub flyout_media: bool,
+    /// The flyout island's background (FL-1, FL-2): one of `ISLAND_STYLES` (anything else reads as "cover").
+    #[serde(deserialize_with = "island_style")]
+    pub island_style: String,
+    /// The island's star specks, and its glows' slow drift while open.
+    pub island_stars: bool,
+    pub island_motion: bool,
+    /// Glow intensity: one of `ISLAND_GLOWS` (anything else reads as "normal").
+    #[serde(deserialize_with = "island_glow")]
+    pub island_glow: String,
 }
 
 /// The flyout header's buttons, the only keys `flyout_buttons` may hold when the flyout saves it (`flyout_layout_save`).
 pub const FLYOUT_BUTTONS: [&str; 6] = ["ocr", "colors", "awake", "settings", "edit", "open"];
+
+/// The island's background styles and glow intensities, the only values the flyout may save (`flyout_layout_save`).
+pub const ISLAND_STYLES: [&str; 7] = ["cover", "blur", "night", "aurora", "sunset", "ocean", "mono"];
+pub const ISLAND_GLOWS: [&str; 3] = ["subtle", "normal", "vivid"];
+
+fn known<'de, D: serde::Deserializer<'de>>(d: D, list: &[&str], default: &str) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    Ok(if list.contains(&s.as_str()) { s } else { default.into() })
+}
+fn island_style<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    known(d, &ISLAND_STYLES, "cover")
+}
+fn island_glow<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    known(d, &ISLAND_GLOWS, "normal")
+}
 
 fn icon_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     let n = u32::deserialize(d)?;
@@ -101,6 +125,10 @@ impl Default for Config {
             flyout_buttons: BTreeMap::new(),
             flyout_icon_size: 20,
             flyout_media: false,
+            island_style: "cover".into(),
+            island_stars: true,
+            island_motion: true,
+            island_glow: "normal".into(),
         }
     }
 }
@@ -415,6 +443,19 @@ mod tests {
         assert_eq!(toml::from_str::<Config>("flyout_icon_size = 99").unwrap().flyout_icon_size, 20, "unknown size reads as Medium");
         let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
         assert_eq!((back.flyout_icon_size, back.flyout_media, back.flyout_buttons), (24, false, c.flyout_buttons));
+    }
+
+    #[test]
+    fn island_look_defaults_for_an_older_config() {
+        let old: Config = toml::from_str("history_limit = 10\nflyout_icon_size = 24\n").unwrap();
+        assert_eq!((old.island_style.as_str(), old.island_stars, old.island_motion, old.island_glow.as_str()), ("cover", true, true, "normal"));
+        assert_eq!(old.flyout_icon_size, 24, "the rest still loads");
+        let c: Config = toml::from_str("island_style = \"aurora\"\nisland_stars = false\nisland_motion = false\nisland_glow = \"vivid\"\n").unwrap();
+        assert_eq!((c.island_style.as_str(), c.island_stars, c.island_motion, c.island_glow.as_str()), ("aurora", false, false, "vivid"));
+        let bad: Config = toml::from_str("island_style = \"plaid\"\nisland_glow = \"max\"\n").unwrap();
+        assert_eq!((bad.island_style.as_str(), bad.island_glow.as_str()), ("cover", "normal"), "unknown values read as the defaults");
+        let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        assert_eq!((back.island_style, back.island_stars, back.island_motion, back.island_glow), (c.island_style, false, false, c.island_glow));
     }
 
     /// A scratch folder under target/ (on the build drive, never %TEMP%), emptied first.

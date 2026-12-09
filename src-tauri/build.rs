@@ -40,6 +40,8 @@ const COMMANDS: &[&str] = &[
     "media_sessions",
     "media_control",
     "media_seek",
+    "media_volume_get",
+    "media_volume_set",
     "awake_get",
     "awake_set",
     "scratch_get",

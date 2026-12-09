@@ -31,6 +31,8 @@
     "allow-media-next",
     "allow-media-prev",
     "allow-media-seek",
+    "allow-media-volume-get",
+    "allow-media-volume-set",
     "allow-awake-get",
     "allow-awake-set",
     "allow-ocr-start",

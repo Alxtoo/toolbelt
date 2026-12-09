@@ -218,7 +218,7 @@ that changes nothing is not broadcast. Every session has its own event handlers;
 - **NF-1** Idle CPU ≈ 0%; target RAM < 120 MB total (WebView2 included). Animations (beam, progress) never run in a hidden or minimized window.
   UI timers (relative times, clocks) use `ticker` (timers/types.ts): they stop while the window is hidden and refresh on show.
 - **NF-2** No telemetry. Network only to the configured mail server (M3), to the allowed HTTPS GitHub release hosts for update checks/downloads (UP-1, can be turned off) and to api.github.com for the About page's changelog (AB-1). OCR and the converter run locally.
-- **NF-3** (v0.6, test-only) Isolated test instance: with `TOOLBELT_DATA_DIR` set (non-empty), that folder replaces `%APPDATA%\Toolbelt` (config, database, scratchpad images) and holds the WebView2 profile (`webview2\`). The instance leaves the real install alone: no single-instance hand-off (it runs beside a running Toolbelt), no global hotkeys (registration reports success), autostart neither read nor written, no update checks and no changelog fetch (no network), no clipboard capture, Windows media sessions never read, and the mail module forced off with Credential Manager never opened (account save/forget refused). Media shows the sessions listed in `<TOOLBELT_DATA_DIR>\fake-media.json` (a JSON array of now-playing objects, current first), only in this mode. `pnpm e2e` builds with `TOOLBELT_REQUIRE_ISOLATION=1`, which makes that exe refuse to start without `TOOLBELT_DATA_DIR`, or when it resolves (canonicalized, junctions and links followed, case-insensitive) to or inside the real `%APPDATA%\Toolbelt` or `%LOCALAPPDATA%\dev.toolbelt.app` (taken from the environment and from the profile folder), or when anything inside it (a reused
+- **NF-3** (v0.6, test-only) Isolated test instance: with `TOOLBELT_DATA_DIR` set (non-empty), that folder replaces `%APPDATA%\Toolbelt` (config, database, scratchpad images) and holds the WebView2 profile (`webview2\`). The instance leaves the real install alone: no single-instance hand-off (it runs beside a running Toolbelt), no global hotkeys (registration reports success), autostart neither read nor written, no update checks and no changelog fetch (no network), no clipboard capture, Windows media sessions never read, and the mail module forced off with Credential Manager never opened (account save/forget refused). Media shows the sessions listed in `<TOOLBELT_DATA_DIR>\fake-media.json` (a JSON array of now-playing objects, current first), only in this mode; the volume (MD-5) is an in-memory fake, real audio levels are never read or set. `pnpm e2e` builds with `TOOLBELT_REQUIRE_ISOLATION=1`, which makes that exe refuse to start without `TOOLBELT_DATA_DIR`, or when it resolves (canonicalized, junctions and links followed, case-insensitive) to or inside the real `%APPDATA%\Toolbelt` or `%LOCALAPPDATA%\dev.toolbelt.app` (taken from the environment and from the profile folder), or when anything inside it (a reused
 folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symbolic link or other reparse point. (ISO-01) Only such a build honours `TOOLBELT_DATA_DIR`; a normal (release) build ignores it completely. Not a user feature.
 
 ### Updates & utilities (v0.2, 2026-12-06)
@@ -310,9 +310,24 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   night palette; a timer, code or alarm puts its state colour (amber / green / red) first; otherwise the night palette
   (violet, blue, teal). Every glow is scaled down in linear light to a relative luminance ≤ 0.07, so white text and the
   bubble's muted text (#c3c7d1, ≥ 5:1) keep WCAG AA over it.
+  **Backgrounds (v0.7, FL-2 `island_style`):** the night glass above is one of seven styles, each a dark base gradient and
+  three glows (`ISLAND_STYLES`, `BASES`, `hues` in `lib/island.ts`), dark in both colour modes, with the same hint on the
+  compact pill: **Cover glow** (`cover`, default: the glows sampled from the cover as above), **Blurred cover** (`blur`: the
+  cover itself scaled up, `blur(26px) saturate(1.4)`, under a dark veil, like a lock screen; no glows), **Night** (`night`:
+  violet / blue / teal), **Aurora** (`aurora`: green / teal / violet ribbons, long tilted ellipses), **Sunset** (`sunset`:
+  orange low left, pink, purple overhead), **Ocean** (`ocean`: deep blue from above, cyan from below), **Mono glass**
+  (`mono`: graphite, only a soft neutral sheen). Cover glow and Blurred cover are Night when the item has no cover (or isn't
+  a track). Options: **Stars** (`island_stars`, default on: the specks while open), **Motion** (`island_motion`, default on:
+  the glows' drift, and the blurred cover's slow pan, 31 s; the motion rules above still apply) and **Glow**
+  (`island_glow`: Subtle / Normal / Vivid, default Normal) = the glows' luminance ceiling 0.032 / 0.06 / 0.066 (`GLOW_LEVELS`),
+  or for Blurred cover the veil (rgb 8 9 20) at 0.84 / 0.79 / 0.77 alpha (`VEIL`, 0.1 deeper at the bottom); for Mono it
+  only changes the sheen. Contrast (v0.7): the brightest spot is a glow's centre (or a white area of the cover under the
+  veil) under the glass sheen, whose top alpha is 0.05 (`SHEEN`); `scripts/island.test.mjs` checks every style × intensity
+  keeps white and muted text ≥ 4.5:1 there (the 0.6 ceiling 0.07 with a 0.07 sheen came to 4.2:1, so Normal is now 0.06).
   **Content:** a track: cover 56 px (or the bars), title (marquee while it overflows), artist · app, progress (MD-3/MD-4
   `Progress`), then previous / play-pause / next centred (the play-pause a white disc; the current-session commands
-  `media_prev` / `media_play_pause` / `media_next`, disabled per `can_prev` / `can_play_pause` / `can_next`); a timer: its
+  `media_prev` / `media_play_pause` / `media_next`, disabled per `can_prev` / `can_play_pause` / `can_next`) with a speaker
+  button at the row's right (MD-5); a timer: its
   icon in a glass tile, name, split-flap countdown, cancel; a fired alarm: name, Done, Dismiss; a code: sender, the code (not
   selectable: copy through the button keeps it out of Win+V), copy, the expiry bar. When something plays and the island holds
   something else, a compact media row (glyph, title, previous / play-pause / next) sits under it. A click on the pill or the
@@ -333,13 +348,40 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   Edit button (`customize` icon, "Edit flyout") opens a sheet under the header with the same options and Done (Esc closes it
   too; keys inside it never reach the clip list); a change applies at once and is saved through `flyout_layout_save` (the
   flyout can't call `save_settings`, which can rewrite every field): it takes only `buttons` (the whole map), `iconSize` and
-  `media`, each optional, refuses any button id outside that list or a size other than 16/20/24 (nothing saved), applies them
+  `media`, and (v0.7) the island's `style`, `stars`, `motion` and `glow`, each optional, refuses any button id outside that
+  list, a size other than 16/20/24, a style outside `ISLAND_STYLES` or a glow other than subtle/normal/vivid (nothing saved), applies them
   to the current config under its lock, writes config.toml like every save (C-5) and emits `settings-changed`, so Settings
   follows; a refused change is put back in the sheet with the error. The sheet doesn't offer the Edit button itself (it can't
   lock itself away); Settings can turn it off, and the gear button (Settings) or Open Toolbelt, if turned on, still reach the
   main window. The flyout follows `settings-changed` (the same data `get_settings` gives it) and reloads on `flyout-shown`
-  (which also closes the sheet). The flyout's search box, focused at every open, shows a faint inner edge instead of
+  (which also closes the sheet). (v0.7) Both places also show the island's background (FL-1): a row of small round swatches,
+  one per style, drawn with the style's real base and glows at the chosen intensity (the cover styles with sample cover
+  colours), the selected one ringed, its name in the hint; then Stars and Motion switches and the Glow segmented control.
+  Config: `island_style` (default `cover`; an unknown value reads as `cover`), `island_stars` / `island_motion` (default
+  true), `island_glow` (default `normal`; an unknown value reads as `normal`); an older config.toml loads unchanged.
+  The flyout's search box, focused at every open, shows a faint inner edge instead of
   the focus ring; other inputs and buttons keep theirs.
+- **MD-5** (v0.7) Volume, in the island's track bubble (FL-1): a speaker button (Lucide `volume-2` ≥ 50 %, `volume-1`
+  below, `volume-x` muted or 0) at the right of previous / play-pause / next. Clicking it pops a slider pill over that row
+  (the controls fade under it; it pops out of the speaker with the island's ζ 0.5 spring, a plain appearance under reduced
+  motion, nothing in a hidden window): its own speaker icon toggles mute, an `<input type=range>` 0–100 (keyboard focus
+  goes to it; arrows ±5, Home / End) sets the level live while dragging, and the app name and percentage show subtly at
+  its right. The wheel over the speaker (which also opens the pop-up) or the pop-up: ±5. Moving the level above 0
+  unmutes (as Windows' own slider does). Calls go through `lib/latest.ts`: at most one every 50 ms (≤ 20/s), one at a
+  time, the last value always sent (tested). It closes 3 s after the last interaction (not while the pointer is held),
+  on Esc (focus back on the speaker; the key doesn't reach the flyout), or when the bubble closes. Which volume: the
+  **playing app's own** (Windows Core Audio per-app volume: every active render device's `IAudioSessionManager2` session
+  list, `IAudioSessionControl2::GetProcessId` -> the process image path -> `ISimpleAudioVolume`, all matching sessions set
+  together) for the **current** SMTC session's source app (`SourceAppUserModelId`): Win32 ids compare with the exe name
+  without `.exe` ("Spotify.exe", "Chrome", "MSEdge"; a path's last part), packaged ids (`Name_PublisherId!App`) match an
+  exe inside a `Name_…_PublisherId` folder (WindowsApps), Firefox-family hashed ids match a Firefox-family exe. No matching
+  session (or no media session): the **system** master volume (`IAudioEndpointVolume`, default render endpoint). The
+  speaker's tooltip and the pop-up say which ("Spotify" vs "System"). Commands `media_volume_get` ->
+  `{ level: 0..=100, muted, target: "app" | "system", app_name }` and `media_volume_set { level?: 0..=100 (above refused),
+  muted? }` (returns the same), always on the current session's app: the webview never names a process. COM
+  (multithreaded) is initialized per call on a blocking-pool thread, never the main thread; failures are errors, not
+  panics. In the isolated test instance (NF-3) real audio is never touched: an in-memory volume (60 %, the fake current
+  session's app, else "System").
 - **MD-4** (v0.5) The media progress bar is calm: neutral white (45 % alpha) on a faint track, 2 px, no glow; on hover it grows to
   4 px, brightens and shows the handle, so seeking stays discoverable. Seeking itself is unchanged (MD-3).
 - **UI-2** (v0.3) `src/lib/Splitter.svelte`: a draggable column divider (pointer drag, ←/→ keys, double-click resets), width clamped to the page's min/max and persisted per splitter (localStorage). Used by the Clipboard page (collections | list | preview) and the Scratchpad page (notes | editor).
@@ -365,10 +407,11 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   a Rust build before that test to inspect generated ACLs as well as source capabilities. Merely
   registering a handler is insufficient. New main-only data export/log commands and the other convert commands must not
   gain flyout access; test-only helpers must not enter production capabilities.
-- Flyout commands: `get_settings`, `flyout_layout_save` (FL-2: the flyout's three header fields only, validated in Rust),
+- Flyout commands: `get_settings`, `flyout_layout_save` (FL-2: the flyout's own fields only, validated in Rust),
   `open_main`, `hide_flyout`; `clip_list`, `clip_delete`, `clip_pin`,
   `clip_paste`, `paste_session` (the open flyout session, for a page that missed `flyout-shown`); `timer_list`, `timer_add`, `timer_create`, `timer_cancel`, `timer_dismiss`; `mail_status`,
-  `mail_copy`; `media_state`, `media_play_pause`, `media_next`, `media_prev`, `media_seek`; `awake_get`,
+  `mail_copy`; `media_state`, `media_play_pause`, `media_next`, `media_prev`, `media_seek`, `media_volume_get`,
+  `media_volume_set` (MD-5: flyout only, the main window has no volume control); `awake_get`,
   `awake_set`, `ocr_start`, `color_start`, `convert_history`, `convert_record`, `log_frontend_error`. Clipboard delete/pin,
   live code read/copy and converter history (not sensitive: the search box's conversions) remain because they are existing flyout actions; notes, credentials, settings writes (other than `flyout_layout_save`) and updates are denied.
 - Main commands: `get_settings`, `save_settings`, `open_main`; `clip_list`, `clip_detail`,
