@@ -336,10 +336,15 @@ whole number of device pixels too (0.4 drew 14 CSS px = 17.5 px at 125 %, which 
   Scratchpad/note images aren't copied: they're content-addressed and never modified in place, in `images\`.
 - **DT-1** Settings → Data (`src/lib/DataSettings.svelte`): this start's backup status; "Export my data…" to a folder picked in a
   native dialog (Rust side) creates `Toolbelt export <stamp>` (built as `.partial`, renamed when complete, removed on failure)
-  with a consistent snapshot `toolbelt.db` (clipboard rows only when included, still encrypted; otherwise deleted and the copy vacuumed), `config.toml`, `images\`, `notes\` (the
+  with a consistent snapshot `toolbelt.db`, `config.toml`, `images\`, `notes\` (the
   scratchpad and every saved note as `.md`, images linked to `../images`), `colors.json` (saved colors + history),
   `convert-history.json`, a `README.txt` with restore steps, and only when "Include clipboard history" is ticked (default off)
-  `clipboard.json` decrypted plus `clipboard-images\`. No secret is read or written: the Gmail app password stays in Credential
+  `clipboard.json` decrypted plus `clipboard-images\`. Ticking it makes Rust ask first, in a native warning dialog that says the
+  export will contain the clipboard history decrypted as plain text; Cancel aborts before anything is written. The snapshot is
+  made and filtered in a private staging folder (`%APPDATA%\Toolbelt\export-staging\`, removed on success and failure), checked,
+  and only then copied (VACUUM INTO) to the destination: unticked, it has no clipboard rows at all; ticked, its rows stay
+  encrypted, pre-0.6 plaintext rows whose migration is still pending are sealed in the copy (left out if there's no key), and the
+  copy is refused if any plaintext row remains. No secret is read or written: the Gmail app password stays in Credential
   Manager. "Open backups folder", "Open log folder", and "How to restore": quit, replace `toolbelt.db` with a backup, start.
   No in-app restore.
 - **LG-1** Log: `%APPDATA%\Toolbelt\logs\toolbelt.log`, rotated at 1 MB to `toolbelt.1.log` … `toolbelt.4.log` (≤ 5 MB in all).
