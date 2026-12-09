@@ -298,7 +298,13 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   40 ms apart (cover / icon tile pops from 0.85 with a ζ 0.5 spring, title and artist rise 7 px and fade, progress, then the
   controls pop), all settled by ~450 ms; only `backwards` fill, so nothing stays transformed at rest. Closing: 280 ms
   `cubic-bezier(0.32, 0.72, 0, 1)`, no overshoot; the buttons come back with a short delay. Reduced motion: no spring, no
-  stagger, no drift (a plain fade); a hidden window: no transition or animation at all.
+  stagger, no drift (a plain fade); a hidden window: no transition or animation at all, except the warm-up.
+  **Warm-up (v0.7):** the first time the GPU draws the bubble, WebView2 (Skia Graphite on Dawn) compiles its render
+  pipelines: measured ~1 s of shader work, the first open stalled (frames up to 63 ms, 6-8 frames over 20 ms), later
+  opens never. So once the island has an item with a bubble, the window is hidden and the page is idle
+  (`requestIdleCallback`), the bubble opens (600 ms) and closes (400 ms) once, unseen, with its real motion; again after
+  a style change (a real open counts too); cancelled at once if the window is shown. Measured in the isolated build: the
+  first open then compiles ~40 ms (3 small pipelines), worst frame 17 ms, none over 20 ms; nothing runs afterwards.
   **Night glass:** the island is dark in both colour modes (it carries its own light-on-dark tokens, so its state colours,
   progress bar and focus ring read on it): a deep indigo -> near-black gradient, slightly translucent with
   `backdrop-filter: blur(18px) saturate(1.5)` (the fading buttons blur behind it), a faint 1 px light edge (brighter on top), a

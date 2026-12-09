@@ -69,7 +69,15 @@
     else if (!expanded) rowHeld = false;
   });
   const mediaRow = $derived(!!np && rowHeld && show('media') && !mediaCard && item?.kind !== 'media');
-  const down = $derived(expanded && detail);
+
+  // Warm-up: the first time the GPU draws the bubble it compiles its render pipelines (Skia Graphite on Dawn, measured
+  // ~0.5-1 s of shader work: the first open stalled for 50-170 ms, later ones never). So the bubble is drawn once,
+  // unseen, while the window is hidden and idle (opening, then closing, with their motion), and again after a style
+  // change; the first real open finds them ready.
+  let hiddenWin = $state(document.documentElement.hasAttribute('data-hidden'));
+  let warm = $state<'' | 'open' | 'close'>('');
+  let warmedStyle: string | null = null;
+  const down = $derived((expanded || warm === 'open') && detail);
 
   // Open for a few seconds when the item changes (not for what is already there at start).
   let open = $state(false);
@@ -100,6 +108,18 @@
   // code or alarm puts its state colour first. Glow intensity sets the glows' brightness (or the veil's darkness).
   const style = $derived(look?.island_style ?? 'cover');
   const level = $derived(look?.island_glow ?? 'normal');
+  $effect(() => {
+    if (expanded) warmedStyle = style; // a real open warmed it too
+    if (!hiddenWin) return void (warm = ''); // never seen
+    if (!detail || warmedStyle === style) return;
+    const s = style;
+    let t: number | undefined;
+    const idle = requestIdleCallback(() => {
+      warm = 'open';
+      t = window.setTimeout(() => ((warm = 'close'), (t = window.setTimeout(() => ((warm = ''), (warmedStyle = s)), 400))), 600);
+    }, { timeout: 3000 });
+    return () => (cancelIdleCallback(idle), clearTimeout(t), (warm = ''));
+  });
   const art = $derived(item?.kind === 'media' ? (np?.cover ?? null) : null);
   const blurred = $derived(style === 'blur' && !!art);
   const base = $derived(hues(scene(style), level));
@@ -222,7 +242,9 @@
     const reset = () => (clearTimeout(grace), (hover = focus = expanded = false), (error = ''));
     const uns = [listen('timers-changed', loadTimers), listen('mail-changed', loadMail), listen('flyout-shown', () => (loadTimers(), loadMail(), reset()))];
     const stop = track((v) => ((np = v), (now = Date.now())));
-    return () => (uns.forEach((u) => u.then((f) => f())), stop(), clearTimeout(closeTimer), clearTimeout(grace), clearTimeout(volIdle));
+    const shown = () => (hiddenWin = document.documentElement.hasAttribute('data-hidden'));
+    document.addEventListener('window-shown', shown); // main.ts, on every hide / show
+    return () => (uns.forEach((u) => u.then((f) => f())), stop(), clearTimeout(closeTimer), clearTimeout(grace), clearTimeout(volIdle), document.removeEventListener('window-shown', shown));
   });
   // Countdown, code expiry and the track's progress: tick only while a timer runs, a code is still valid or the bubble
   // shows a playing track (and the flyout is shown). A boolean, so the ticker restarts only when it flips.
@@ -233,7 +255,7 @@
 </script>
 
 <!-- --hb: the header's button squares and the pill's height, from the icon size (16/20/24 -> 26/30/34). -->
-<header class:down style:--hb="{size + 10}px" bind:clientWidth={headerW}>
+<header class:down class:warm={!!warm} style:--hb="{size + 10}px" bind:clientWidth={headerW}>
   {#if item}
     <!-- First in the DOM (Tab: pill -> bubble -> header buttons); positioned over the header row. -->
     <div class="island {item.kind} s-{blurred ? 'blur' : scene(style)}" class:open class:down class:detail class:stars={look?.island_stars ?? true}
@@ -593,10 +615,11 @@
   .pct { flex: none; display: flex; gap: 4px; max-width: 40%; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .who { min-width: 0; max-width: 72px; }
 
-  /* A hidden window: nothing moves. Reduced motion: a plain fade, no spring, no stagger, no drift. */
-  :global(:root[data-hidden]) :is(.island, .grow, .buttons, .inner, .full, .glass) { transition: none; }
-  :global(:root[data-hidden]) .glass::after { transition: none; }
-  :global(:root[data-hidden]) :is(.glass i, .art, .pop, .rise, .volume) { animation: none; }
+  /* A hidden window: nothing moves, except the warm-up's one unseen open (it must draw what a real open draws).
+     Reduced motion: a plain fade, no spring, no stagger, no drift. */
+  :global(:root[data-hidden]) header:not(.warm) :is(.island, .grow, .buttons, .inner, .full, .glass) { transition: none; }
+  :global(:root[data-hidden]) header:not(.warm) .glass::after { transition: none; }
+  :global(:root[data-hidden]) header:not(.warm) :is(.glass i, .art, .pop, .rise, .volume) { animation: none; }
   @media (prefers-reduced-motion: reduce) {
     .island, .island.open, .island.down, .grow, .down .grow, .buttons, .down .buttons { transition: none; }
     .glass i, .art, .down .pop, .down .rise, .volume { animation: none; }
