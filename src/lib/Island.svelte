@@ -1,11 +1,13 @@
 <script lang="ts">
   // Flyout "island" (FL-1): the flyout header with a small dark pill at its left that springs open on news (a fired
   // alarm, a new code, a new timer, a new track), shrinks back after a few seconds and stays compact while the thing is
-  // still relevant. Hovering the pill (or keyboard focus on it) grows it down into a card under the header, in the
-  // layout flow: the item in detail with its controls (a track: cover, title, progress, previous / play-pause / next;
-  // a timer: countdown and cancel; an alarm: Dismiss; a code: copy), plus a compact media row when something plays
-  // and the island holds something else. Click on the pill or the card's title: that page in the main window.
-  // Priority: lib/island.ts. Motion only on change or while hovered, none in a hidden window or with reduced motion.
+  // still relevant. Hovering the pill (or keyboard focus on it) swells the island itself into one "night glass" bubble
+  // over the whole top of the flyout (the header buttons fade away behind it; the content below is pushed down): the
+  // item in detail with its controls (a track: cover, title, progress, previous / play-pause / next; a timer: countdown
+  // and cancel; an alarm: Dismiss; a code: copy), plus a compact media row when something plays and the island holds
+  // something else. Its glows take the cover's colours. Click on the pill or the bubble's title: that page in the main
+  // window. Priority and palette: lib/island.ts. Motion only on change or while open, none in a hidden window or with
+  // reduced motion.
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount, type Snippet } from 'svelte';
@@ -16,7 +18,7 @@
   import Digits from './Digits.svelte';
   import Icon from './Icon.svelte';
   import Marquee from './Marquee.svelte';
-  import { pick, type IslandItem } from './island';
+  import { dim, glows, NIGHT, pick, type IslandItem } from './island';
 
   // size: the header's icon size (the pill is as tall as the header buttons, --hb). mediaCard: the flyout's own
   // "Now playing" card is on, so the track isn't repeated here. children: the header's buttons, right of the pill.
@@ -30,10 +32,9 @@
   const picked = $derived(pick(show('timers') ? timers : [], show('mail') ? codes : [], show('media') ? np : null, now));
   const icon = { alarm: 'alarm', code: 'key-round', timer: 'clock' } as const;
 
-  // Expanded while the pointer is on the pill or the card, or keyboard focus is in either; leaving both closes it
-  // after a short grace, so moving from the pill down into the card doesn't close it. Mouse clicks focus buttons too,
-  // so only keyboard focus (:focus-visible) counts. While expanded, the last item stays if it goes away (pausing
-  // the track from the card mustn't pull the card from under the pointer).
+  // Expanded while the pointer is on the island or keyboard focus is in it; leaving closes it after a short grace.
+  // Mouse clicks focus buttons too, so only keyboard focus (:focus-visible) counts. While expanded, the last item
+  // stays if it goes away (pausing the track from the bubble mustn't pull it from under the pointer).
   let hover = $state(false);
   let focus = $state(false);
   let expanded = $state(false);
@@ -43,18 +44,16 @@
     if (hover || focus) expanded = true;
     else grace = window.setTimeout(() => (expanded = false), 200);
   });
-  let pillEl = $state<HTMLElement>();
-  let cardEl = $state<HTMLElement>();
-  const inside = (n: EventTarget | null) => n instanceof Node && !!(pillEl?.contains(n) || cardEl?.contains(n));
+  let islandEl = $state<HTMLElement>();
   const focusin = (e: FocusEvent) => (focus = (e.target as Element).matches(':focus-visible'));
-  const focusout = (e: FocusEvent) => void (inside(e.relatedTarget) || (focus = false));
+  const focusout = (e: FocusEvent) => void ((e.relatedTarget instanceof Node && islandEl?.contains(e.relatedTarget)) || (focus = false));
 
   let held = $state<IslandItem | null>(null);
   $effect(() => {
     if (picked) held = picked;
   });
   const item = $derived(picked ?? (expanded ? held : null));
-  // The card has something to add (with the "Now playing" card on, a track has nothing more to show here).
+  // The bubble has something to add (with the "Now playing" card on, a track has nothing more to show here).
   const detail = $derived(!!item && !(item.kind === 'media' && mediaCard));
   // Something plays and the island holds something else: a compact media row under the item. Held while expanded,
   // so pausing from the row doesn't pull it away.
@@ -80,16 +79,47 @@
     if (open) closeTimer = window.setTimeout(() => (open = false), 4000);
   });
 
-  // The pill's width follows its content's natural width, so the CSS spring can animate between two lengths.
-  // Compact, it's capped so it stays a pill next to the header buttons; open on news, it takes the room.
+  // Sizes the CSS springs animate between. Compact: the pill's content's natural width, capped so it stays a pill
+  // next to the header buttons (open on news, it takes the room). Expanded: the header's width inside its 8 px
+  // margins, and the bubble content's height (laid out at that full width all along, so nothing reflows as it swells).
   const COMPACT_MAX = 180;
   let natural = $state(0);
   let room = $state(0);
+  let headerW = $state(0);
+  let fullH = $state(0);
   const width = $derived(Math.min(natural, room));
+
+  // The glows: the cover's colours (sampled once per cover on a tiny canvas), else the item's state colour over the
+  // night palette, else the night palette.
+  let coverGlows = $state<string[] | null>(null);
+  let sampled: string | null = null;
+  $effect(() => {
+    const src = np?.cover ?? null;
+    if (src === sampled) return;
+    sampled = src;
+    coverGlows = null;
+    if (!src) return;
+    const img = new Image();
+    img.onload = () => {
+      if (sampled !== src) return;
+      try {
+        const c = document.createElement('canvas');
+        c.width = c.height = 24;
+        const g = c.getContext('2d', { willReadFrequently: true })!;
+        g.drawImage(img, 0, 0, 24, 24);
+        coverGlows = glows(g.getImageData(0, 0, 24, 24).data);
+      } catch {
+        coverGlows = null; // a tainted or broken image: the night palette
+      }
+    };
+    img.src = src;
+  });
+  const STATE = { alarm: [239, 90, 90], code: [52, 211, 120], timer: [242, 179, 61] } as const;
+  const palette = $derived(item?.kind === 'media' ? (coverGlows ?? NIGHT) : item ? [dim([...STATE[item.kind]]), NIGHT[0], NIGHT[1]] : NIGHT);
 
   const act = (cmd: Control) => control(cmd).then(() => (error = ''), (e) => (error = String(e)));
   const page = () => item && invoke('open_main', { view: item.view });
-  // The card's timer as it is now (cancelled: gone from the list; dismissed: still listed, a while).
+  // The bubble's timer as it is now (cancelled: gone from the list; dismissed: still listed, a while).
   const tl = $derived(item?.timer ? timers.find((t) => t.id === item.timer!.id) : undefined);
   const sub = $derived(np ? [np.artist, np.title ? np.app : ''].filter(Boolean).join(' · ') : '');
 
@@ -103,7 +133,7 @@
     const stop = track((v) => ((np = v), (now = Date.now())));
     return () => (uns.forEach((u) => u.then((f) => f())), stop(), clearTimeout(closeTimer), clearTimeout(grace));
   });
-  // Countdown, code expiry and the track's progress: tick only while a timer runs, a code is still valid or the card
+  // Countdown, code expiry and the track's progress: tick only while a timer runs, a code is still valid or the bubble
   // shows a playing track (and the flyout is shown). A boolean, so the ticker restarts only when it flips.
   const ticking = $derived(timers.some((t) => t.state === 'active') || codes.some((c) => live(c, now)) || (down && !!np?.playing && !!np.timeline));
   $effect(() => {
@@ -112,61 +142,59 @@
 </script>
 
 <!-- --hb: the header's button squares and the pill's height, from the icon size (16/20/24 -> 26/30/34). -->
-<header style:--hb="{size + 10}px">
-  <div class="room" bind:clientWidth={room}>
-    {#if item}
-      <div class="island {item.kind}" class:open class:down role="group" aria-label={item.long} style:width="{width}px" bind:this={pillEl}
-        onpointerenter={() => (hover = true)} onpointerleave={() => (hover = false)} onfocusin={focusin} onfocusout={focusout}>
-        <span class="inner" bind:clientWidth={natural} style:max-width="{open ? room : Math.min(room, COMPACT_MAX)}px">
-          <button class="main" title={detail ? undefined : item.long} aria-label="{item.long}: open" aria-expanded={detail ? down : undefined} aria-controls={detail ? 'island-card' : undefined} onclick={page}>
-            {@render glyph(size)}
-            <Marquee text={open ? item.long : item.short} run={open} />
-          </button>
-        </span>
-      </div>
-    {/if}
-  </div>
-  {#if item && detail}
-    <!-- In the DOM right after the pill (Tab goes pill -> card -> buttons); `order` puts it on its own line below. -->
-    <div class="expand" class:on={down} id="island-card" role="group" aria-label="{item.long}: details" style:--pw="{width}px" inert={!down} bind:this={cardEl}
+<header class:down style:--hb="{size + 10}px" bind:clientWidth={headerW}>
+  {#if item}
+    <!-- First in the DOM (Tab: pill -> bubble -> header buttons); positioned over the header row. -->
+    <div class="island {item.kind}" class:open class:down class:detail role="group" aria-label={item.long} bind:this={islandEl}
+      style:width="{down ? headerW - 16 : width}px" style:height={down ? `${Math.max(fullH, size + 10)}px` : null}
+      style:--g1={palette[0]} style:--g2={palette[1]} style:--g3={palette[2]} style:--fw="{headerW - 16}px"
       onpointerenter={() => (hover = true)} onpointerleave={() => (hover = false)} onfocusin={focusin} onfocusout={focusout}>
-      <div class="clip">
-        <div class="card {item.kind}">
+      <span class="glass" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="inner" bind:clientWidth={natural} style:max-width="{open ? room : Math.min(room, COMPACT_MAX)}px">
+        <button class="main" title={detail ? undefined : item.long} aria-label="{item.long}: open" aria-expanded={detail ? down : undefined} aria-controls={detail ? 'island-card' : undefined} onclick={page}>
+          {@render glyph(size)}
+          <Marquee text={open ? item.long : item.short} run={open && !down} />
+        </button>
+      </span>
+      {#if detail}
+        <div class="full {item.kind}" id="island-card" role="group" aria-label="{item.long}: details" inert={!down} bind:offsetHeight={fullH}>
           {#if item.kind === 'media'}
-            {#if np}{@render media(np)}{:else}<button class="head" onclick={page}><Marquee text={item.long} run={down} /></button>{/if}
+            {#if np}{@render media(np)}{:else}<button class="head" onclick={page}><span class="title rise"><Marquee text={item.long} run={down} /></span></button>{/if}
           {:else if item.timer}
             {@const t = tl ?? item.timer}
             {@const gone = !tl || tl.state === 'dismissed'}
             <div class="row">
               <button class="head" onclick={page}>
+                <span class="tile pop"><Icon name={icon[item.kind]} size={22} /></span>
                 <span class="info">
-                  <span class="label ellipsis">{name(t)}</span>
-                  {#if gone}<span class="sub">Done</span>
-                  {:else if t.state === 'fired'}<span class="big">Done</span>
-                  {:else}<span class="big countdown" class:paused={t.state === 'paused'}><Digits text={left(t, now)} /></span>{/if}
+                  <span class="label ellipsis rise">{name(t)}</span>
+                  {#if gone}<span class="sub rise" style:--i="1">Done</span>
+                  {:else if t.state === 'fired'}<span class="big rise" style:--i="1">Done</span>
+                  {:else}<span class="big countdown rise" style:--i="1" class:paused={t.state === 'paused'}><Digits text={left(t, now)} /></span>{/if}
                 </span>
               </button>
               {#if !gone && t.state === 'fired'}
-                <button class="text-btn" onclick={() => invoke('timer_dismiss', { id: t.id })}>Dismiss</button>
+                <button class="text-btn pop" style:--i="2" onclick={() => invoke('timer_dismiss', { id: t.id })}>Dismiss</button>
               {:else if !gone && pending(t)}
-                <button class="ctl" title="Cancel" aria-label="Cancel {name(t)}" onclick={() => invoke('timer_cancel', { id: t.id })}><Icon name="x" size={16} /></button>
+                <button class="ctl pop" style:--i="2" title="Cancel" aria-label="Cancel {name(t)}" onclick={() => invoke('timer_cancel', { id: t.id })}><Icon name="x" size={16} /></button>
               {/if}
             </div>
           {:else if item.code}
             {@const c = item.code}
             <div class="row">
               <button class="head" onclick={page}>
+                <span class="tile pop"><Icon name={icon.code} size={22} /></span>
                 <span class="info">
-                  <span class="label ellipsis">Code · {c.sender}</span>
-                  <span class="big code"><Digits text={c.code} /></span>
+                  <span class="label ellipsis rise">Code · {c.sender}</span>
+                  <span class="big code rise" style:--i="1"><Digits text={c.code} /></span>
                 </span>
               </button>
-              <button class="ctl" title="Copy" aria-label="Copy code" onclick={() => copy(c)}><Icon name="copy" size={16} /></button>
+              <button class="ctl pop" style:--i="2" title="Copy" aria-label="Copy code" onclick={() => copy(c)}><Icon name="copy" size={16} /></button>
             </div>
-            <div class="expiry"><span style:width="{remaining(c, now) * 100}%"></span></div>
+            <div class="expiry rise" style:--i="3"><span style:width="{remaining(c, now) * 100}%"></span></div>
           {/if}
           {#if mediaRow && np}
-            <div class="mini">
+            <div class="mini rise" style:--i="3">
               <button class="mini-title" title={np.title || np.app} onclick={() => invoke('open_main', { view: 'media' })}>
                 {@render glyph(16, true)}<span class="ellipsis">{np.title || np.app}</span>
               </button>
@@ -175,10 +203,15 @@
           {/if}
           {#if error}<div class="error">{error}</div>{/if}
         </div>
-      </div>
+      {/if}
     </div>
   {/if}
-  {@render children?.()}
+  <div class="bar">
+    <div class="room" bind:clientWidth={room}></div>
+    <div class="buttons" inert={down}>{@render children?.()}</div>
+  </div>
+  <!-- The bubble's extra height, in the layout flow: it pushes the content below down with the same spring. -->
+  <div class="grow" style:height="{down ? Math.max(0, fullH - size - 10) : 0}px"></div>
 </header>
 
 <!-- The pill's glyph: a track shows its cover, or equalizer bars (moving only while it plays). -->
@@ -191,64 +224,123 @@
   {/if}
 {/snippet}
 
-{#snippet controls(np: NowPlaying)}
-  <span class="controls">
-    <button class="ctl" title="Previous" aria-label="Previous" disabled={!np.can_prev} onclick={() => act('media_prev')}><Icon name="prev" size={16} /></button>
-    <button class="ctl" title={np.playing ? 'Pause' : 'Play'} aria-label={np.playing ? 'Pause' : 'Play'} disabled={!np.can_play_pause} onclick={() => act('media_play_pause')}>
-      <Icon name={np.playing ? 'pause' : 'play'} size={16} />
+{#snippet controls(np: NowPlaying, big = false)}
+  <span class="controls" class:big>
+    <button class="ctl" title="Previous" aria-label="Previous" disabled={!np.can_prev} onclick={() => act('media_prev')}><Icon name="prev" size={big ? 20 : 16} /></button>
+    <button class="ctl play" title={np.playing ? 'Pause' : 'Play'} aria-label={np.playing ? 'Pause' : 'Play'} disabled={!np.can_play_pause} onclick={() => act('media_play_pause')}>
+      <Icon name={np.playing ? 'pause' : 'play'} size={big ? 20 : 16} />
     </button>
-    <button class="ctl" title="Next" aria-label="Next" disabled={!np.can_next} onclick={() => act('media_next')}><Icon name="next" size={16} /></button>
+    <button class="ctl" title="Next" aria-label="Next" disabled={!np.can_next} onclick={() => act('media_next')}><Icon name="next" size={big ? 20 : 16} /></button>
   </span>
 {/snippet}
 
 {#snippet media(np: NowPlaying)}
-  <div class="row">
-    <button class="head" title={np.title || np.app} onclick={page}>
-      <span class="cover">
-        {#if np.cover}<img src={np.cover} alt="" />{:else}<span class="bars" class:playing={np.playing} style:--px="22px" aria-hidden="true"><i></i><i></i><i></i><i></i></span>{/if}
-      </span>
-      <span class="info">
-        <span class="title"><Marquee text={np.title || np.app} run={down} /></span>
-        {#if sub}<span class="sub ellipsis">{sub}</span>{/if}
-      </span>
-    </button>
-    {@render controls(np)}
-  </div>
-  {#if np.timeline}<div class="progress"><Progress {np} {now} onerror={(e) => (error = e)} /></div>{/if}
+  <button class="head" title={np.title || np.app} onclick={page}>
+    <span class="cover pop">
+      {#if np.cover}<img src={np.cover} alt="" />{:else}<span class="bars" class:playing={np.playing} style:--px="26px" aria-hidden="true"><i></i><i></i><i></i><i></i></span>{/if}
+    </span>
+    <span class="info">
+      <span class="title rise" style:--i="1"><Marquee text={np.title || np.app} run={down} /></span>
+      {#if sub}<span class="sub ellipsis rise" style:--i="2">{sub}</span>{/if}
+    </span>
+  </button>
+  {#if np.timeline}<div class="progress rise" style:--i="3"><Progress {np} {now} onerror={(e) => (error = e)} /></div>{/if}
+  <div class="transport pop" style:--i="4">{@render controls(np, true)}</div>
 {/snippet}
 
 <style>
   header {
-    /* A spring (CSS linear()): a quick open with a small overshoot. Shared by the pill's width and the card's height. */
+    /* Damped springs as CSS linear() (sampled from x(t) = 1 - e^(-ζt)(cos + ζ/√(1-ζ²) sin)): the bubble's height and
+       corners (ζ 0.6, ~9 % overshoot), its width (ζ 0.72, ~4 %: it stays inside the flyout's 8 px margin), the inner
+       pops (ζ 0.5) and the pill's width on news (the 0.5 spring). Closing is a quick ease with no overshoot. */
     --spring: linear(0, 0.012, 0.05 2.6%, 0.19 5.6%, 0.56 14%, 0.78 21%, 0.91 28%, 0.99 35%, 1.03 42%, 1.045 50%, 1.03 62%, 1.005 80%, 1);
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: 6px;
+    --spring-h: linear(0, 0.091, 0.294, 0.526, 0.737, 0.901, 1.01, 1.071, 1.093, 1.091, 1.074, 1.052, 1.031, 1.014, 1.002, 0.995, 0.992, 0.991, 0.992, 0.994, 0.996, 0.998, 1);
+    --spring-w: linear(0, 0.064, 0.208, 0.383, 0.553, 0.702, 0.821, 0.91, 0.971, 1.009, 1.029, 1.037, 1.038, 1.034, 1.027, 1.021, 1.014, 1.009, 1.005, 1.002, 1, 0.999, 1);
+    --spring-pop: linear(0, 0.13, 0.41, 0.71, 0.949, 1.097, 1.158, 1.155, 1.117, 1.067, 1.023, 0.992, 0.977, 0.974, 0.978, 0.986, 0.993, 0.999, 1.003, 1.004, 1.004, 1.003, 1);
+    --settle: cubic-bezier(0.32, 0.72, 0, 1);
+    --open: 500ms;
+    position: relative;
+    flex-shrink: 0;
     padding: 8px 8px 6px;
     color: var(--muted);
   }
-  /* Icon buttons: square, the icon centred, as tall as the pill; never squeezed (the pill's room shrinks instead). */
-  header > :global(button) { flex: none; display: flex; align-items: center; justify-content: center; width: var(--hb); height: var(--hb); padding: 0; }
-  .room { flex: 1; min-width: 0; display: flex; justify-content: flex-start; }
-  .island {
-    position: relative; flex: none; height: var(--hb, 30px); overflow: hidden; border-radius: calc(var(--hb, 30px) / 2);
-    background: var(--island); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.08); color: var(--text);
-    transition: width 520ms var(--spring), border-radius 160ms ease-out;
+  .bar { display: flex; align-items: center; gap: 6px; height: var(--hb); }
+  .room { flex: 1; min-width: 0; align-self: stretch; }
+  .buttons {
+    flex: none; display: flex; align-items: center; gap: 6px; transform-origin: 100% 50%;
+    transition: opacity 180ms ease-out 80ms, transform 260ms var(--settle) 60ms;
   }
-  .island:hover, .island.down { background: var(--island-hover); }
-  /* Expanded: the pill's bottom goes square and flows straight down into the card. */
-  .island.down { border-bottom-left-radius: 0; border-bottom-right-radius: 0; box-shadow: none; }
-  .inner { position: absolute; left: 0; top: 0; height: 100%; width: max-content; display: flex; align-items: center; }
+  /* Behind the bubble: they fade and shrink a little, and are inert. */
+  .down .buttons { opacity: 0; transform: scale(0.9); transition: opacity 140ms ease-out, transform 260ms var(--settle); }
+  /* Icon buttons: square, the icon centred, as tall as the pill; never squeezed (the pill's room shrinks instead). */
+  .buttons > :global(button) { flex: none; display: flex; align-items: center; justify-content: center; width: var(--hb); height: var(--hb); padding: 0; }
+  .grow { transition: height 260ms var(--settle); }
+  .down .grow { transition: height var(--open) var(--spring-h); }
+
+  /* The island: always dark ("night glass", in both colour modes), so it carries its own light-on-dark tokens. */
+  .island {
+    --text: #f3f4f8; --muted: #c3c7d1; --ink: 255 255 255; --green: #4ade8a; --amber: #f5bd52; --red: #ff8a8a;
+    --focus: #8ab4ff; --card-hover: rgb(255 255 255 / 0.1); --tip: #000d;
+    position: absolute; z-index: 2; left: 8px; top: 8px; height: var(--hb); overflow: hidden; isolation: isolate;
+    border-radius: calc(var(--hb) / 2); color: var(--text);
+    background: linear-gradient(165deg, rgb(22 24 52 / 0.95), rgb(9 10 24 / 0.96) 55%, rgb(4 5 10 / 0.97));
+    backdrop-filter: blur(18px) saturate(1.5);
+    box-shadow: 0 0 0 0 transparent;
+    transition: width 280ms var(--settle), height 280ms var(--settle), border-radius 280ms var(--settle), box-shadow 280ms ease-out;
+  }
+  /* The faint light edge, over everything inside. */
+  .island::after {
+    content: ''; position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.13), inset 0 0 0 1px rgb(255 255 255 / 0.07);
+  }
+  .island.open { transition: width 520ms var(--spring), box-shadow 280ms ease-out; }
+  .island.down {
+    border-radius: 22px; box-shadow: 0 14px 32px -12px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.2);
+    transition: width calc(var(--open) - 30ms) var(--spring-w), height var(--open) var(--spring-h), border-radius var(--open) var(--spring-h), box-shadow 300ms ease-out;
+  }
+  .island:has(.main:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  /* Night glass: soft blurred glows (the cover's colours, or violet / blue / teal) and a few faint stars. A hint on the
+     pill; full and slowly drifting while open (and shown, and motion allowed): no animation runs while it's closed. */
+  .glass { position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none; opacity: 0.5; transition: opacity 300ms ease-out; }
+  .island.detail:hover .glass { opacity: 0.75; }
+  .down .glass { opacity: 1; }
+  /* Each glow: a radial gradient (no filter: cheap to draw, and drifting is a compositor transform). */
+  .glass i { position: absolute; border-radius: 50%; background: radial-gradient(closest-side, var(--g), transparent); animation: drift1 17s ease-in-out infinite alternate paused; }
+  .glass i:nth-child(1) { --g: var(--g1); left: -20%; top: -70%; width: 78%; height: 190%; }
+  .glass i:nth-child(2) { --g: var(--g2); right: -22%; top: -50%; width: 66%; height: 170%; opacity: 0.9; animation-name: drift2; animation-duration: 23s; }
+  .glass i:nth-child(3) { --g: var(--g3); left: 18%; bottom: -95%; width: 72%; height: 160%; opacity: 0.8; animation-name: drift3; animation-duration: 29s; }
+  /* Glass sheen: a faint light on the top half. */
+  .glass::before { content: ''; position: absolute; inset: 0; z-index: 1; border-radius: inherit; background: linear-gradient(rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.02) 40%, transparent 60%); }
+  .down .glass i { animation-play-state: running; }
+  .glass::after {
+    content: ''; position: absolute; inset: 0; opacity: 0; transition: opacity 400ms ease-out;
+    background:
+      radial-gradient(circle at 14% 78%, rgb(255 255 255 / 0.55) 0 0.6px, transparent 1.3px),
+      radial-gradient(circle at 37% 18%, rgb(255 255 255 / 0.4) 0 0.5px, transparent 1.2px),
+      radial-gradient(circle at 63% 62%, rgb(255 255 255 / 0.35) 0 0.5px, transparent 1.2px),
+      radial-gradient(circle at 82% 26%, rgb(255 255 255 / 0.5) 0 0.6px, transparent 1.3px),
+      radial-gradient(circle at 91% 84%, rgb(255 255 255 / 0.3) 0 0.5px, transparent 1.2px),
+      radial-gradient(circle at 52% 90%, rgb(255 255 255 / 0.3) 0 0.5px, transparent 1.2px);
+  }
+  .down .glass::after { opacity: 1; }
+  @keyframes drift1 { to { transform: translate(28%, 14%) scale(1.15); } }
+  @keyframes drift2 { to { transform: translate(-24%, 18%) scale(0.88); } }
+  @keyframes drift3 { to { transform: translate(-20%, -16%) scale(1.2); } }
+
+  /* The pill's own content: cross-fades out as the bubble's fades in, so the item shows once. */
+  .inner { position: absolute; z-index: 1; left: 0; top: 0; height: var(--hb); width: max-content; display: flex; align-items: center; transition: opacity 160ms ease-out 90ms; }
+  .down .inner { opacity: 0; pointer-events: none; transition: opacity 90ms ease-out; }
   .main {
     flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 6px; padding: 0 12px 0 10px;
     border-radius: inherit; background: none; color: inherit; font-size: 13px; font-variant-numeric: tabular-nums;
   }
-  .main:focus-visible { outline-offset: -2px; } /* inside the pill's clip */
+  .main:hover { background: none; }
+  .main:focus-visible { outline: none; } /* the island draws the ring */
   .main :global(.marquee) { color: var(--text); }
-  .island.alarm { color: var(--red); }
-  .island.code { color: var(--green); }
-  .island.timer { color: var(--amber); }
+  .island.alarm .main { color: var(--red); }
+  .island.code .main { color: var(--green); }
+  .island.timer .main { color: var(--amber); }
   .island.timer:not(.open) .main :global(.marquee) { color: var(--amber); }
   .thumb { flex: none; border-radius: 4px; object-fit: cover; display: block; }
 
@@ -267,53 +359,77 @@
     .bars.playing i:nth-child(2) { animation-duration: 540ms; animation-delay: -200ms; }
     .bars.playing i:nth-child(3) { animation-duration: 880ms; animation-delay: -450ms; }
     .bars.playing i:nth-child(4) { animation-duration: 640ms; animation-delay: -120ms; }
-    :global(:root[data-hidden]) .bars i { animation: none; }
+    :global(:root[data-hidden]) .bars i, .island:not(.down) .full .bars i { animation: none; }
   }
 
-  /* The expanded island: its own line under the header row, as wide as the flyout's cards, growing in height
-     (grid rows 0fr -> 1fr) with the spring. A neck as wide as the pill joins the two, so it reads as the pill
-     itself flowing down. */
-  .expand {
-    order: 1; flex: 0 0 100%; position: relative; display: grid; grid-template-rows: 0fr; margin-top: 0;
-    transition: grid-template-rows 520ms var(--spring), margin-top 160ms ease-out;
+  /* The bubble's content: laid out at the full width from the start (the island's overflow clips it while it swells),
+     invisible and inert while closed. Opening, its parts come in one after another (--i): the cover / tile pops from
+     0.85 with a spring, the text rises, the controls pop. Only `backwards` fill: nothing stays transformed at rest. */
+  .full {
+    position: absolute; z-index: 1; left: 0; top: 0; width: var(--fw); display: flex; flex-direction: column; gap: 10px;
+    padding: 12px 12px 12px; opacity: 0; transition: opacity 90ms ease-out;
   }
-  .expand.on { grid-template-rows: 1fr; margin-top: 6px; }
-  .expand.on::before { content: ''; position: absolute; left: 0; top: -7px; width: var(--pw); height: 8px; background: var(--island-hover); }
-  .clip { min-height: 0; overflow: hidden; border-radius: 0 14px 14px 14px; background: var(--island-hover); color: var(--text); }
-  .card { display: flex; flex-direction: column; gap: 8px; padding: 10px 10px 10px 12px; }
+  .down .full { opacity: 1; transition: opacity 120ms ease-out 30ms; }
+  @keyframes pop { from { opacity: 0; transform: scale(0.85); } }
+  @keyframes rise { from { opacity: 0; transform: translateY(7px); } }
+  .down .pop { animation: pop 380ms var(--spring-pop) calc(50ms + var(--i, 0) * 40ms) backwards; }
+  .down .rise { animation: rise 300ms var(--settle) calc(50ms + var(--i, 0) * 40ms) backwards; }
+
   .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .head {
-    flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0; text-align: left;
-    background: none; color: inherit; border-radius: 6px;
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; text-align: left;
+    background: none; color: inherit; border-radius: 10px;
   }
   .head:hover { background: none; }
-  .head:hover .title, .head:hover .label { text-decoration: underline; text-decoration-color: rgb(var(--ink) / 0.3); }
-  .cover { flex: none; width: 48px; height: 48px; border-radius: 8px; overflow: hidden; display: grid; place-items: center; background: rgb(var(--ink) / 0.08); color: var(--muted); }
+  .head:hover .title, .head:hover .label { text-decoration: underline; text-decoration-color: rgb(var(--ink) / 0.35); }
+  .cover {
+    flex: none; width: 56px; height: 56px; border-radius: 12px; overflow: hidden; display: grid; place-items: center;
+    background: rgb(255 255 255 / 0.08); color: var(--text); box-shadow: 0 6px 16px -6px rgb(0 0 0 / 0.6), inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  }
   .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .title { font-weight: 600; font-size: 13.5px; color: var(--text); }
+  /* A timer / code / alarm: its icon in a small glass tile, in its state colour. */
+  .tile {
+    flex: none; width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center;
+    background: rgb(255 255 255 / 0.08); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1);
+  }
+  .full.alarm .tile { color: var(--red); }
+  .full.code .tile { color: var(--green); }
+  .full.timer .tile { color: var(--amber); }
+  .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .title { display: block; font-weight: 600; font-size: 14px; color: var(--text); }
   .label { font-size: 12px; color: var(--muted); }
   .sub { font-size: 12px; color: var(--muted); }
-  .big { font: 600 20px/1.25 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; }
-  .card.alarm .big { color: var(--red); }
+  .big { font: 600 22px/1.2 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; }
+  .full.alarm .big { color: var(--red); }
   .countdown { color: var(--amber); }
   .countdown.paused { color: var(--muted); }
   .big.code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: 0.08em; color: var(--text); user-select: none; } /* copy via the button: it keeps the code out of Win+V */
-  .expiry { height: 3px; border-radius: 2px; background: rgb(var(--ink) / 0.1); }
+  .expiry { height: 3px; border-radius: 2px; background: rgb(var(--ink) / 0.12); }
   .expiry span { display: block; height: 100%; border-radius: 2px; background: var(--green); transition: width 1s linear; }
-  .controls { flex: none; display: flex; gap: 2px; }
+  .controls { flex: none; display: flex; align-items: center; gap: 2px; }
   .ctl { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 50%; background: none; color: var(--text); }
-  .ctl:hover:not(:disabled) { background: rgb(var(--ink) / 0.1); }
+  .ctl:hover:not(:disabled) { background: rgb(var(--ink) / 0.12); }
   .ctl:disabled { opacity: 0.35; cursor: default; }
-  .text-btn { flex: none; padding: 4px 12px; border-radius: 14px; font-size: 12px; background: rgb(var(--ink) / 0.1); color: var(--red); }
-  .progress { margin-top: -4px; }
-  .mini { display: flex; align-items: center; gap: 6px; min-width: 0; padding-top: 8px; border-top: 1px solid rgb(var(--ink) / 0.08); }
+  .transport { display: flex; justify-content: center; margin-top: -4px; }
+  .controls.big { gap: 14px; }
+  .controls.big .ctl { width: 36px; height: 36px; }
+  /* The bubble's main action: a white disc. */
+  .controls.big .play { width: 40px; height: 40px; background: rgb(255 255 255 / 0.92); color: #0d0e1c; box-shadow: 0 4px 14px -4px rgb(0 0 0 / 0.5); }
+  .controls.big .play:hover:not(:disabled) { background: #fff; }
+  .text-btn { flex: none; padding: 5px 14px; border-radius: 14px; font-size: 12px; background: rgb(255 255 255 / 0.12); color: var(--red); }
+  .text-btn:hover { background: rgb(255 255 255 / 0.18); }
+  .progress { margin: -2px 2px 0; }
+  .mini { display: flex; align-items: center; gap: 6px; min-width: 0; padding-top: 8px; border-top: 1px solid rgb(var(--ink) / 0.1); }
   .mini-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0; background: none; color: var(--text); font-size: 12.5px; text-align: left; }
-  .mini-title:hover { background: none; text-decoration: underline; text-decoration-color: rgb(var(--ink) / 0.3); }
+  .mini-title:hover { background: none; text-decoration: underline; text-decoration-color: rgb(var(--ink) / 0.35); }
   .error { color: var(--red); font-size: 11px; }
 
-  :global(:root[data-hidden]) .island, :global(:root[data-hidden]) .expand { transition: none; }
+  /* A hidden window: nothing moves. Reduced motion: a plain fade, no spring, no stagger, no drift. */
+  :global(:root[data-hidden]) :is(.island, .grow, .buttons, .inner, .full, .glass) { transition: none; }
+  :global(:root[data-hidden]) .glass::after { transition: none; }
+  :global(:root[data-hidden]) :is(.glass i, .pop, .rise) { animation: none; }
   @media (prefers-reduced-motion: reduce) {
-    .island, .expand { transition: none; }
+    .island, .island.open, .island.down, .grow, .down .grow, .buttons, .down .buttons { transition: none; }
+    .glass i, .down .pop, .down .rise { animation: none; }
   }
 </style>

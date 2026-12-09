@@ -286,23 +286,41 @@ folder's `logs`, `webview2`, `toolbelt.db`…, at any depth) is a junction, symb
   of the header size: alarm / key / clock icons, and for a track its cover as a small rounded thumbnail or, without one,
   four equalizer bars (CSS, `currentColor`) that move only while it plays (static when paused, under reduced motion and in a
   hidden window). `lib/Island.svelte` renders the header itself (the buttons are passed in) and the **expanded island**.
-  **Expanded island:** hovering the pill (or keyboard focus on it, `:focus-visible` only, so a mouse click on a control
-  doesn't keep it open) grows it down into a card under the header, at the top of the flyout's content and in the layout
-  flow (it pushes the tiles, the search and the list down): the pill's bottom goes square and a neck as wide as the pill joins
-  it to a full-width card in the same island color, whose height springs open (grid rows `0fr` -> `1fr` with the pill's
-  `linear()` spring; no motion under reduced motion or in a hidden window). It is the header's last flex line (`order`), right
-  after the pill in the DOM, so Tab goes pill -> card -> header buttons; closed it is `inert`. It stays open while the
-  pointer is on the pill or the card, with a 200 ms grace when it leaves both (pill -> card never closes it), or while
-  keyboard focus is in either; reset on `flyout-shown`. Content: a track: cover (or the bars), title (marquee while it
-  overflows), artist · app, progress (MD-3/MD-4 `Progress`), previous / play-pause / next (16 px, the current-session
-  commands `media_prev` / `media_play_pause` / `media_next`, disabled per `can_prev` / `can_play_pause` / `can_next`);
-  a timer: name, split-flap countdown, cancel; a fired alarm: name, Done, Dismiss; a code: sender, the code (not
+  **Expanded island (the bubble):** hovering the pill (or keyboard focus on it, `:focus-visible` only, so a mouse click on a
+  control doesn't keep it open) swells the island itself into one big rounded bubble over the whole top of the flyout: the
+  header row's full width inside the 8 px margins and down as tall as its content. One shape, no duplication: the pill's own
+  content cross-fades out as the bubble's fades in. The header buttons fade and shrink a little behind it and are `inert`
+  while it's open; a spacer in the layout flow grows with the same spring, so the edit sheet, tiles, search and list are
+  pushed down, never overlapped. The island is positioned over the header row and comes first in the DOM, so Tab goes pill ->
+  bubble -> header buttons; its content is `inert` while closed (keyboard focus on the pill rings the whole island).
+  **Motion:** opening, damped springs as CSS `linear()` on the island's width (ζ 0.72, ~4 % overshoot, so it stays inside the
+  margin), height and corner radius (ζ 0.6, ~9 %; pill radius -> 22 px), 500 ms; the inner parts stagger in from 50 ms,
+  40 ms apart (cover / icon tile pops from 0.85 with a ζ 0.5 spring, title and artist rise 7 px and fade, progress, then the
+  controls pop), all settled by ~450 ms; only `backwards` fill, so nothing stays transformed at rest. Closing: 280 ms
+  `cubic-bezier(0.32, 0.72, 0, 1)`, no overshoot; the buttons come back with a short delay. Reduced motion: no spring, no
+  stagger, no drift (a plain fade); a hidden window: no transition or animation at all.
+  **Night glass:** the island is dark in both colour modes (it carries its own light-on-dark tokens, so its state colours,
+  progress bar and focus ring read on it): a deep indigo -> near-black gradient, slightly translucent with
+  `backdrop-filter: blur(18px) saturate(1.5)` (the fading buttons blur behind it), a faint 1 px light edge (brighter on top), a
+  soft top sheen, a soft shadow and a few faint star specks while open. Three soft glows (radial gradients, no filter) sit at
+  its edges: a hint on the compact pill, full in the bubble, where they drift slowly (17 / 23 / 29 s, alternate) only while it
+  is open, the window shown and motion allowed: closed, nothing animates. Glow colours: a track with a cover takes the
+  cover's ambient light: sampled once per cover on a 24 px canvas, the three heaviest 3-bit colour buckets (weighted towards
+  colourful pixels, near-black skipped, distinct by > 60 RGB units; `glows` in `lib/island.ts`, tested), topped up with the
+  night palette; a timer, code or alarm puts its state colour (amber / green / red) first; otherwise the night palette
+  (violet, blue, teal). Every glow is scaled down in linear light to a relative luminance ≤ 0.07, so white text and the
+  bubble's muted text (#c3c7d1, ≥ 5:1) keep WCAG AA over it.
+  **Content:** a track: cover 56 px (or the bars), title (marquee while it overflows), artist · app, progress (MD-3/MD-4
+  `Progress`), then previous / play-pause / next centred (the play-pause a white disc; the current-session commands
+  `media_prev` / `media_play_pause` / `media_next`, disabled per `can_prev` / `can_play_pause` / `can_next`); a timer: its
+  icon in a glass tile, name, split-flap countdown, cancel; a fired alarm: name, Done, Dismiss; a code: sender, the code (not
   selectable: copy through the button keeps it out of Win+V), copy, the expiry bar. When something plays and the island holds
   something else, a compact media row (glyph, title, previous / play-pause / next) sits under it. A click on the pill or the
-  card's title area opens that page in the main window; a control never does. While expanded, an item that goes away (the
-  track paused, the timer cancelled: "Done") stays until it closes. With the "Now playing" card on (FL-2) a track has
-  nothing to add, so it doesn't expand (the compact media row isn't shown either).
-  **Marquee** (`lib/Marquee.svelte`, the pill while open on news and the card's track title): text wider than its box scrolls
+  bubble's title area opens that page in the main window; a control never does. It stays open while the pointer is on it,
+  with a 200 ms grace when it leaves, or while keyboard focus is in it; reset on `flyout-shown`. While expanded, an item that
+  goes away (the track paused, the timer cancelled: "Done") stays until it closes. With the "Now playing" card on (FL-2) a
+  track has nothing to add, so it doesn't expand (the compact media row isn't shown either).
+  **Marquee** (`lib/Marquee.svelte`, the pill while open on news and the bubble's track title): text wider than its box scrolls
   without resizing it: 1 s pause, left at 30 px/s to show the end, 1 s pause, back three times as fast, looping; a CSS
   `transform` animation whose distance (`--shift`) is measured and whose pauses are stops of a computed `linear()` easing.
   None under `prefers-reduced-motion` (ellipsis instead) or in a hidden window. Hovered, the pill keeps its compact text.

@@ -30,8 +30,6 @@
   --beam-soft: rgb(255 255 255 / 0.05); /* border beam: its tail, */
   --beam: rgb(255 255 255 / 0.35); /* its head, */
   --beam-still: rgb(255 255 255 / 0.14); /* the static border under reduced motion */
-  --island: #0b0c0f; /* the flyout island pill */
-  --island-hover: #16181d;
   --tip: #000c; /* media seek tooltip */
   color-scheme: dark;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -90,8 +88,6 @@
   --beam-soft: rgb(20 22 28 / 0.03); /* a soft dark light: white doesn't show on white */
   --beam: rgb(20 22 28 / 0.26);
   --beam-still: rgb(20 22 28 / 0.1);
-  --island: #e6e8ec;
-  --island-hover: #dcdfe4;
   --tip: rgb(255 255 255 / 0.96);
   color-scheme: light;
 }

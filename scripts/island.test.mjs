@@ -1,7 +1,7 @@
 // node --test scripts/ : the flyout island's priority (src/lib/island.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pick } from '../src/lib/island.ts';
+import { GLOW_MAX, NIGHT, glows, luminance, pick } from '../src/lib/island.ts';
 import { left, urgent } from '../src/modules/timers/types.ts';
 
 const now = 1_000_000_000;
@@ -49,4 +49,17 @@ test('duration display uses elapsed time; alarms and paused timers keep their se
   assert.equal(urgent(duration, -3_600_000), true);
   assert.equal(left({ ...duration, state: 'paused', left_ms: 20_000 }, 3_600_000), '0:20');
   assert.equal(left({ ...duration, kind: 'alarm' }, 60_000), '0:10');
+});
+
+test('glows: dominant cover colours, dimmed for contrast', () => {
+  const px = (...cols) => cols.flatMap(([c, n]) => Array.from({ length: n }, () => [...c, 255]).flat());
+  const parse = (s) => s.match(/\d+/g).map(Number);
+  const g = glows(px([[230, 40, 40], 60], [[30, 60, 220], 30], [[250, 250, 250], 5], [[0, 0, 0], 50]));
+  assert.equal(g.length, 3);
+  const [red, blue] = g.map(parse);
+  assert.ok(red[0] > red[1] * 3 && red[0] > red[2] * 3, `most of the cover first: ${g[0]}`);
+  assert.ok(blue[2] > blue[0] * 2, `then the blue: ${g[1]}`);
+  for (const c of [...g, ...NIGHT]) assert.ok(luminance(parse(c)) <= GLOW_MAX + 0.002, `${c} dark enough for white text`);
+  assert.deepEqual(glows(px([[0, 0, 0], 20])), NIGHT, 'a black cover: the night palette');
+  assert.deepEqual(glows([]), NIGHT, 'no pixels');
 });
