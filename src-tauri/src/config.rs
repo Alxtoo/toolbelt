@@ -9,14 +9,18 @@ pub struct Config {
     /// Global hotkeys for screenshot OCR and the color picker (M5).
     pub ocr_hotkey: String,
     pub color_hotkey: String,
+    /// Global hotkey for the recent copies at the mouse (CB-8).
+    pub quick_hotkey: String,
     pub history_limit: u32,
+    /// CB-10: "Find text in copied images". Off also wipes the texts already found.
+    pub clipboard_ocr: bool,
     /// Module name -> enabled. Missing entries count as enabled.
     pub modules: BTreeMap<String, bool>,
     /// Gmail address for M3 (not secret; the app password is in Credential Manager). Set by mail_save/mail_forget.
     pub mail_address: String,
     /// UP-1: look for a new release on GitHub 15 s after start and every 24 h.
     pub check_updates: bool,
-    /// Look: "subtle" or "bold" (see `theme`). Applies live to both windows.
+    /// Look: "subtle" or "bold" (see `theme`). Applies live to every window.
     pub theme: String,
     /// Color mode: "system" (follows Windows' app mode, live), "light" or "dark" (see `mode`). Combines with `theme`.
     pub mode: String,
@@ -115,7 +119,9 @@ impl Default for Config {
             hotkey: "Ctrl+Shift+Space".into(),
             ocr_hotkey: "Ctrl+Alt+Shift+T".into(),
             color_hotkey: "Ctrl+Alt+Shift+C".into(),
+            quick_hotkey: "Ctrl+Alt+V".into(),
             history_limit: 500,
+            clipboard_ocr: true,
             modules: BTreeMap::from([("clipboard".into(), true), ("timers".into(), true), ("mail".into(), true), ("media".into(), true)]),
             mail_address: String::new(),
             check_updates: true,
@@ -251,17 +257,35 @@ fn path() -> PathBuf {
 }
 
 /// Why config.toml couldn't be used at startup (shown in Settings until a save writes a good file).
-static PROBLEM: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static PROBLEM: std::sync::Mutex<Option<Problem>> = std::sync::Mutex::new(None);
+
+#[derive(Debug)]
+struct Problem {
+    message: String,
+    /// The copy of the file made at startup, if one could be made.
+    copy: Option<PathBuf>,
+}
 
 pub fn problem() -> Option<String> {
-    PROBLEM.lock().unwrap().clone()
+    PROBLEM.lock().unwrap().as_ref().map(|p| p.message.clone())
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// `config.toml.bad-<unix time>`
+fn bad_name(file: &Path, now: u64) -> PathBuf {
+    let mut bad = file.as_os_str().to_owned();
+    bad.push(format!(".bad-{now}"));
+    bad.into()
 }
 
 /// Loads the config. Only a missing file gets the defaults written. A file that can't be read, isn't UTF-8 or isn't
 /// valid TOML is never overwritten at startup: it's copied to `config.toml.bad-<unix time>` and the app runs on defaults
 /// in memory, saying so in Settings (M4).
 pub fn load() -> Config {
-    let (c, problem) = load_from(&path(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
+    let (c, problem) = load_from(&path(), now());
     if problem.is_some() {
         // The message itself can quote a value from the file; Settings shows it, the log doesn't (LG-1).
         crate::logln!("config.toml unusable, running on defaults");
@@ -270,7 +294,7 @@ pub fn load() -> Config {
     c
 }
 
-fn load_from(file: &Path, now: u64) -> (Config, Option<String>) {
+fn load_from(file: &Path, now: u64) -> (Config, Option<Problem>) {
     let bytes = match std::fs::read(file) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -278,7 +302,10 @@ fn load_from(file: &Path, now: u64) -> (Config, Option<String>) {
             let _ = save_to(file, &c);
             return (c, None);
         }
-        Err(e) => return (Config::default(), Some(format!("config.toml couldn't be read ({e}); using the default settings for now."))),
+        Err(e) => {
+            let message = format!("config.toml couldn't be read ({e}); using the default settings for now. A change here keeps it as a copy first, then saves a new config.toml.");
+            return (Config::default(), Some(Problem { message, copy: None }));
+        }
     };
     let why = match std::str::from_utf8(&bytes) {
         Err(_) => "it isn't UTF-8 text".to_string(),
@@ -287,13 +314,13 @@ fn load_from(file: &Path, now: u64) -> (Config, Option<String>) {
             Err(e) => e.message().to_string(),
         },
     };
-    let mut bad = file.as_os_str().to_owned();
-    bad.push(format!(".bad-{now}"));
-    let kept = match std::fs::copy(file, &bad) {
-        Ok(_) => format!("it was kept as {}", Path::new(&bad).file_name().unwrap_or_default().to_string_lossy()),
-        Err(e) => format!("it couldn't be backed up ({e})"),
+    let bad = bad_name(file, now);
+    let (kept, copy) = match std::fs::copy(file, &bad) {
+        Ok(_) => (format!("it was kept as {}", bad.file_name().unwrap_or_default().to_string_lossy()), Some(bad)),
+        Err(e) => (format!("it couldn't be backed up ({e})"), None),
     };
-    (Config::default(), Some(format!("config.toml couldn't be read: {why}; {kept}. Using the default settings; a change here saves a new config.toml.")))
+    let message = format!("config.toml couldn't be read: {why}; {kept}. Using the default settings; a change here saves a new config.toml.");
+    (Config::default(), Some(Problem { message, copy }))
 }
 
 /// A malformed file is logged by line only: toml/serde errors quote the offending value (LG-1).
@@ -304,9 +331,37 @@ pub(crate) fn parse(s: &str) -> Result<Config, toml::de::Error> {
     })
 }
 
+/// A change the user made. Anything the app writes on its own goes through `save_auto`.
 pub fn save(c: &Config) -> Result<(), String> {
-    save_to(&path(), c)?;
-    *PROBLEM.lock().unwrap() = None;
+    save_over(&path(), c, &mut PROBLEM.lock().unwrap(), now())
+}
+
+/// A write the user didn't ask for (the startup address sync): while config.toml is unusable the app runs on defaults,
+/// so it stays in memory instead of replacing the user's file.
+pub fn save_auto(c: &Config) -> Result<(), String> {
+    save_auto_to(&path(), c, &PROBLEM.lock().unwrap())
+}
+
+fn save_auto_to(file: &Path, c: &Config, problem: &Option<Problem>) -> Result<(), String> {
+    if problem.is_some() { Ok(()) } else { save_to(file, c) }
+}
+
+/// Saves, and clears `problem`. A file that was unusable at startup is only replaced once a copy of it as it is now
+/// exists: the one made then, or a new one (it couldn't be read then, or it was edited since). No copy: refused.
+fn save_over(file: &Path, c: &Config, problem: &mut Option<Problem>, now: u64) -> Result<(), String> {
+    if let Some(p) = problem {
+        let kept = p.copy.as_ref().is_some_and(|k| matches!((std::fs::read(k), std::fs::read(file)), (Ok(a), Ok(b)) if a == b));
+        if !kept {
+            let bad = bad_name(file, now);
+            match std::fs::copy(file, &bad) {
+                Ok(_) => p.copy = Some(bad),
+                Err(_) if std::fs::symlink_metadata(file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {} // nothing to keep
+                Err(e) => return Err(format!("Not saved: the existing config.toml can't be read or copied, so it was left alone ({e})")),
+            }
+        }
+    }
+    save_to(file, c)?;
+    *problem = None;
     Ok(())
 }
 
@@ -343,6 +398,8 @@ mod tests {
         assert_eq!(theme("neon"), "subtle");
         assert_eq!(theme("bold"), "bold");
         assert_eq!(c.mode, "system", "an older config.toml follows Windows");
+        assert_eq!(c.quick_hotkey, "Ctrl+Alt+V", "an older config.toml gets the default hotkey");
+        assert!(c.clipboard_ocr, "on by default");
         assert_eq!((mode("light").as_str(), mode("dark").as_str(), mode("sepia").as_str()), ("light", "dark", "system"));
     }
 
@@ -484,7 +541,7 @@ mod tests {
             std::fs::write(&f, &bytes).unwrap();
             let (c, p) = load_from(&f, n);
             assert_eq!(c.hotkey, Config::default().hotkey, "defaults in memory");
-            assert!(p.unwrap().contains(&format!("config.toml.bad-{n}")));
+            assert!(p.unwrap().message.contains(&format!("config.toml.bad-{n}")));
             assert_eq!(std::fs::read(&f).unwrap(), bytes, "the bad file is left as it was");
             assert_eq!(std::fs::read(d.join(format!("config.toml.bad-{n}"))).unwrap(), bytes, "and backed up");
         }
@@ -494,6 +551,55 @@ mod tests {
         std::fs::create_dir_all(dir_target.join("x")).unwrap();
         assert!(save_to(&dir_target, &mine).is_err());
         assert!(dir_target.join("x").exists() && !d.join("sub.tmp").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// F2: while config.toml is unusable, only a user's change writes it, and never without a copy of what it replaces.
+    #[test]
+    fn unusable_file_is_only_replaced_by_the_user_and_kept() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = scratch("f2");
+        let f = d.join("config.toml");
+        let mine = Config { hotkey: "Ctrl+Alt+K".into(), ..Config::default() };
+        let bad = |n: u64| std::fs::read(d.join(format!("config.toml.bad-{n}")));
+
+        // Invalid: the startup sync writes nothing and keeps the warning; the copy made at load is enough for a save.
+        std::fs::write(&f, "hotkey = [oops").unwrap();
+        let (c, mut p) = load_from(&f, 1);
+        save_auto_to(&f, &c, &p).unwrap();
+        assert!(p.is_some());
+        assert_eq!(std::fs::read(&f).unwrap(), b"hotkey = [oops", "the sync stays in memory");
+        save_over(&f, &mine, &mut p, 2).unwrap();
+        assert!(p.is_none() && bad(1).unwrap() == b"hotkey = [oops" && bad(2).is_err(), "kept once");
+        assert_eq!(load_from(&f, 3).0.hotkey, "Ctrl+Alt+K");
+        save_auto_to(&f, &c, &p).unwrap();
+        assert_ne!(load_from(&f, 3).0.hotkey, "Ctrl+Alt+K", "a usable file is synced");
+
+        // Repaired by hand while the app ran on defaults: that version is kept too.
+        std::fs::write(&f, "oops = [").unwrap();
+        let (_, mut p) = load_from(&f, 10);
+        std::fs::write(&f, "hotkey = \"Ctrl+Alt+R\"").unwrap();
+        save_over(&f, &mine, &mut p, 11).unwrap();
+        assert_eq!(bad(11).unwrap(), b"hotkey = \"Ctrl+Alt+R\"");
+
+        // Unreadable at startup (another app holds it): no copy then, a save is refused until one can be made.
+        std::fs::write(&f, "hotkey = \"Ctrl+Alt+U\"").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
+        let (_, mut p) = load_from(&f, 20);
+        assert!(p.as_ref().is_some_and(|p| p.copy.is_none()));
+        assert!(save_over(&f, &mine, &mut p, 21).unwrap_err().starts_with("Not saved"));
+        assert!(p.is_some(), "still said in Settings");
+        drop(held);
+        assert_eq!(std::fs::read(&f).unwrap(), b"hotkey = \"Ctrl+Alt+U\"");
+        save_over(&f, &mine, &mut p, 22).unwrap();
+        assert!(p.is_none() && bad(22).unwrap() == b"hotkey = \"Ctrl+Alt+U\"");
+
+        // The file is gone by then: nothing to keep.
+        std::fs::write(&f, "oops = [").unwrap();
+        let (_, mut p) = load_from(&f, 30);
+        std::fs::remove_file(&f).unwrap();
+        save_over(&f, &mine, &mut p, 31).unwrap();
+        assert!(p.is_none() && bad(31).is_err() && f.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

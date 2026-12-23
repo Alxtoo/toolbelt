@@ -17,13 +17,14 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 const README: &str = "Toolbelt data export
 
 toolbelt.db            the whole database, as it was at export time; clipboard history only if it was included,
-                       and then encrypted (readable only by Toolbelt on the same Windows account)
+                       and then encrypted (readable only by Toolbelt on the same Windows account), as your snippets are
 config.toml            settings (no passwords: the Gmail app password stays in Windows Credential Manager)
 images/                scratchpad and note images
 notes/                 the scratchpad and every saved note as Markdown (images link to ../images)
 colors.json            saved colors and the color history
 convert-history.json   converter history
-clipboard.json         clipboard history, decrypted (only if \"Include clipboard history\" was ticked)
+snippets.json          your clipboard snippets, as plain text
+clipboard.json         clipboard history, decrypted, with the text found in images (only if \"Include clipboard history\" was ticked)
 clipboard-images/      its images
 
 How to restore a database (a backup or this export's toolbelt.db):
@@ -38,6 +39,7 @@ pub struct Summary {
     notes: usize,
     images: usize,
     clips: usize,
+    snippets: usize,
     /// Images that couldn't be copied (missing or damaged): listed by count, the export goes on.
     skipped_images: usize,
     /// R2-05: the private staging copy couldn't be removed (retried at the next start).
@@ -74,6 +76,7 @@ struct Read {
     notes: Vec<(String, String)>,
     colors: Value,
     convert: Value,
+    snippets: Vec<Value>,
     clips: Vec<(i64, Value)>,
 }
 
@@ -103,6 +106,16 @@ fn read_db(conn: &Connection, keys: &Keys, snap: &Path, include_clips: bool) -> 
         Ok(json!({ "expression": r.get::<_, String>(0)?, "result": r.get::<_, String>(1)?, "copy": r.get::<_, String>(2)?, "last_used": iso(r.get(3)?), "uses": r.get::<_, i64>(4)? }))
     })
     .map_err(e)?;
+    // Written by the user like the notes, so always exported; the database copy keeps its sealed rows and their key.
+    let snippets = clipboard::snippets::rows(conn, keys).map_err(e)?.into_iter().map(|s| {
+        let mut v = json!({ "created": iso(s.created_at), "updated": iso(s.updated_at) });
+        match s.plain {
+            Some((name, text)) => (v["name"], v["text"]) = (name.into(), text.into()),
+            None => v["unreadable"] = true.into(),
+        }
+        v
+    });
+    let snippets = snippets.collect();
     let mut clips = Vec::new();
     if include_clips {
         let names: std::collections::HashMap<i64, String> = rows(conn, "SELECT id, name FROM collections", |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.into_iter().collect();
@@ -120,13 +133,16 @@ fn read_db(conn: &Connection, keys: &Keys, snap: &Path, include_clips: bool) -> 
                     if let Some(h) = html {
                         v["html"] = h.into();
                     }
+                    if let Some(t) = clipboard::images::text(conn, keys, id).map_err(e)? {
+                        v["text_in_image"] = t.into();
+                    }
                 }
                 Err(()) => v["unreadable"] = true.into(),
             }
             clips.push((id, v));
         }
     }
-    Ok(Read { notes, colors: json!({ "saved": saved, "history": history }), convert: Value::Array(convert), clips })
+    Ok(Read { notes, colors: json!({ "saved": saved, "history": history }), convert: Value::Array(convert), snippets, clips })
 }
 
 /// DT1-01: makes the exported database from the staged snapshot. Unticked: no clipboard history at all, not even
@@ -138,11 +154,12 @@ fn filter_snapshot(staged: &Path, keys: &Keys, include_clips: bool, dest: &Path)
     let c = Connection::open(staged).map_err(e)?;
     let left = if include_clips {
         let _ = clipboard::encrypt_legacy(&c, keys); // all or nothing; without a key nothing is sealed
-        c.execute_batch("DELETE FROM clips WHERE v = 0; DELETE FROM collection_items WHERE clip_id NOT IN (SELECT id FROM clips);").map_err(e)?;
+        c.execute_batch("DELETE FROM clips WHERE v = 0; DELETE FROM collection_items WHERE clip_id NOT IN (SELECT id FROM clips);
+                         DELETE FROM clip_images WHERE clip_id NOT IN (SELECT id FROM clips);").map_err(e)?;
         "SELECT count(*) FROM clips WHERE v = 0"
     } else {
-        c.execute_batch("DELETE FROM collection_items; DELETE FROM clips;").map_err(e)?;
-        "SELECT count(*) FROM clips"
+        c.execute_batch("DELETE FROM collection_items; DELETE FROM clip_images; DELETE FROM clips;").map_err(e)?;
+        "SELECT (SELECT count(*) FROM clips) + (SELECT count(*) FROM clip_images)"
     };
     if c.query_row(left, [], |r| r.get::<_, i64>(0)).map_err(e)? != 0 {
         return Err("the database copy still holds clipboard items it must not".into());
@@ -253,6 +270,8 @@ fn export_into(src: &Sources, stage: &Path, work: &Path, fin: &Path, include_cli
     }
     write_json(&work.join("colors.json"), &data.colors)?;
     write_json(&work.join("convert-history.json"), &data.convert)?;
+    sum.snippets = data.snippets.len();
+    write_json(&work.join("snippets.json"), &Value::Array(data.snippets))?;
     if include_clips {
         let dir = work.join("clipboard-images");
         let mut out = Vec::new();
@@ -343,7 +362,7 @@ pub async fn data_export(app: AppHandle, include_clipboard: bool) -> Result<Opti
     let src = Sources { db: &db.0, keys: &app.state::<Keys>(), config: &config::data_dir().join("config.toml"), images: &images::dir(), staging: &staging };
     let r = export(&src, &parent, include_clipboard, crate::log::now_secs());
     match &r {
-        Ok(s) => logln!("export: done ({} notes, {} images, {} clips, {} images skipped)", s.notes, s.images, s.clips, s.skipped_images),
+        Ok(s) => logln!("export: done ({} notes, {} snippets, {} images, {} clips, {} images skipped)", s.notes, s.snippets, s.images, s.clips, s.skipped_images),
         Err(e) => logln!("export failed: {}", crate::log::category(e)), // R2-07: the error can quote the destination path
     }
     r.map(Some)
@@ -366,18 +385,32 @@ pub fn data_open(what: String) -> Result<(), String> {
 }
 
 /// Frontend uncaught errors (LG-1): never the message (it can quote user content), and nothing the page chose freely:
-/// a fixed error category and one of this app's chunk names with line:col.
+/// a fixed error category and one of this app's chunk names with line:col, or (`command`: a refused call nobody
+/// caught) one of this app's commands and "acl" or "error". The window is the calling one.
 #[tauri::command]
-pub fn log_frontend_error(kind: String, at: String) {
-    log_frontend(&kind, &at);
+pub fn log_frontend_error(window: tauri::WebviewWindow, kind: String, at: String, command: Option<String>) {
+    log_frontend(window.label(), &kind, &at, command.as_deref());
 }
 
-pub(crate) fn log_frontend(kind: &str, at: &str) {
-    logln!("frontend: {} at {}", frontend_kind(kind), frontend_at(at));
+pub(crate) fn log_frontend(window: &str, kind: &str, at: &str, command: Option<&str>) {
+    match command {
+        Some(c) => logln!("frontend[{window}]: command {} refused ({})", frontend_command(c), if kind == "acl" { "acl" } else { "error" }),
+        None => logln!("frontend[{window}]: {} at {}", frontend_kind(kind), frontend_at(at)),
+    }
 }
 
-/// JavaScript's own error constructors; anything else is logged as "Error".
-const JS_ERRORS: [&str; 9] = ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError", "AggregateError", "DOMException"];
+/// The app's own commands (`COMMANDS` in build.rs); anything else is "unknown".
+fn frontend_command(name: &str) -> &'static str {
+    env!("TOOLBELT_COMMANDS").split(',').find(|&c| c == name).unwrap_or("unknown")
+}
+
+/// JavaScript's own error constructors and the DOMException names browsers use; anything else is logged as "Error".
+const JS_ERRORS: [&str; 26] = [
+    "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError", "AggregateError", "DOMException",
+    "NotAllowedError", "AbortError", "NotFoundError", "InvalidStateError", "QuotaExceededError", "NotSupportedError", "SecurityError",
+    "NetworkError", "TimeoutError", "DataError", "DataCloneError", "InvalidAccessError", "InvalidCharacterError", "HierarchyRequestError",
+    "EncodingError", "NotReadableError", "OperationError",
+];
 
 fn frontend_kind(kind: &str) -> &'static str {
     JS_ERRORS.into_iter().find(|&k| k == kind).unwrap_or("Error")
@@ -385,7 +418,7 @@ fn frontend_kind(kind: &str) -> &'static str {
 
 /// This app's own Vite chunks (`assets/<name>-<hash>.js`: the entry, the dynamic imports in src/, and the shared chunks
 /// Rollup names after one of their modules; `chunks_match_the_build` catches a new or renamed one).
-const CHUNKS: [&str; 10] = ["index", "Flyout", "Main", "history", "editor", "markdown", "markdown-it", "purify.es", "export", "DataSettings"];
+const CHUNKS: [&str; 12] = ["index", "Flyout", "Main", "Quick", "types", "history", "editor", "markdown", "markdown-it", "purify.es", "export", "DataSettings"];
 
 /// R2-06: `<chunk>.js:<line>:<col>` for one of `CHUNKS` (hash dropped), else "unknown". No asset lookup: Tauri's resolver
 /// falls back to index.html, so it would accept any name; the logged name always comes from `CHUNKS`.
@@ -448,6 +481,9 @@ mod tests {
         c.execute("INSERT INTO convert_history(expr, result, copy, at) VALUES ('1 km to m', '1000 m', '1000', 0)", []).unwrap();
         clipboard::store(&c, &keys, &clipboard::Captured::Text { text: "CLIP-SECRET-7731".into(), html: None }, 100, 1).unwrap();
         clipboard::store(&c, &keys, &clipboard::Captured::Image { png: vec![7, 7, 7], w: 1, h: 1 }, 100, 2).unwrap();
+        clipboard::images::test_put(&c, &keys, 2, "ocr", b"OCR-SECRET-5520");
+        clipboard::images::test_put(&c, &keys, 2, "thumb", b"THUMB-BYTES-5520");
+        clipboard::snippets::test_save(&c, &keys, "SNIPNAME-31", "SNIPTEXT-31");
         c.execute("INSERT INTO collections(id, name) VALUES (1, 'Work')", []).unwrap();
         c.execute("INSERT INTO collection_items VALUES (1, 1)", []).unwrap();
         let cfg = d.join("config.toml");
@@ -479,20 +515,30 @@ mod tests {
                 "notes/Plan.md".into(),
                 "notes/Scratchpad.md".into(),
                 "notes/abc.md".into(),
+                "snippets.json".into(),
                 "toolbelt.db".into(),
             ],
             "no clipboard files without opting in, no .partial left"
         );
-        assert_eq!((s.notes, s.images, s.clips, s.skipped_images), (4, 1, 0, 1), "the missing image is counted");
+        assert_eq!((s.notes, s.snippets, s.images, s.clips, s.skipped_images), (4, 1, 1, 0, 1), "the missing image is counted");
         let pad = std::fs::read_to_string(root.join("notes/Scratchpad.md")).unwrap();
         assert_eq!(pad, format!("pad ![a|300](../images/{png}) ![b](../images/{H}.png)"));
-        assert!(contains(&root, "CLIP-SECRET-7731").is_empty(), "clipboard text appears nowhere");
+        for s in ["CLIP-SECRET-7731", "OCR-SECRET-5520", "THUMB-BYTES-5520"] {
+            assert!(contains(&root, s).is_empty(), "{s} appears nowhere");
+        }
+        assert_eq!((contains(&root, "SNIPNAME-31"), contains(&root, "SNIPTEXT-31")), (vec!["snippets.json".to_string()], vec!["snippets.json".to_string()]));
+        let snips: Value = serde_json::from_str(&std::fs::read_to_string(root.join("snippets.json")).unwrap()).unwrap();
+        assert_eq!((&snips[0]["name"], &snips[0]["text"]), (&json!("SNIPNAME-31"), &json!("SNIPTEXT-31")));
         let colors: Value = serde_json::from_str(&std::fs::read_to_string(root.join("colors.json")).unwrap()).unwrap();
         assert_eq!(colors["saved"][0]["name"], "navy");
         assert_eq!(colors["history"][0], "#445566");
         let snap = Connection::open(root.join("toolbelt.db")).unwrap();
         assert_eq!(snap.query_row("SELECT count(*) FROM notes", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
         assert_eq!(snap.query_row("SELECT count(*) FROM clips", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "not even encrypted clips");
+        assert_eq!(snap.query_row("SELECT count(*) FROM clip_images", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "nor their thumbnails and texts");
+        // Restored on this account, the copy still opens its snippets: it carries the (DPAPI-wrapped) key.
+        let restored = clipboard::snippets::rows(&snap, &clipboard::test_keys(&snap)).unwrap();
+        assert_eq!(restored[0].plain, Some(("SNIPNAME-31".into(), "SNIPTEXT-31".into())));
         assert!(export(&src, &out, false, 1_796_657_445).is_err(), "never writes into an existing export");
         assert_eq!(std::fs::read_dir(&staging).unwrap().count(), 0, "staging cleaned up");
 
@@ -507,7 +553,11 @@ mod tests {
         assert_eq!(std::fs::read(root.join("clipboard-images/2.png")).unwrap(), [7, 7, 7]);
         let sealed = Connection::open(root.join("toolbelt.db")).unwrap().query_row("SELECT count(*) FROM clips WHERE v = 1", [], |r| r.get::<_, i64>(0));
         assert_eq!(sealed.unwrap(), 2, "kept, sealed");
-        assert!(contains(&root, "CLIP-SECRET-7731") == ["clipboard.json"], "plaintext only in the decrypted file");
+        assert_eq!((clips[0]["text_in_image"].as_str(), clips[1].get("text_in_image")), (Some("OCR-SECRET-5520"), None));
+        for s in ["CLIP-SECRET-7731", "OCR-SECRET-5520"] {
+            assert!(contains(&root, s) == ["clipboard.json"], "plaintext only in the decrypted file");
+        }
+        assert!(contains(&root, "THUMB-BYTES-5520").is_empty());
 
         // A failure part-way removes its own unfinished folder and nothing else.
         let blocked = d.join("blocked");
@@ -570,6 +620,11 @@ mod tests {
         assert_eq!(frontend_kind("TypeError"), "TypeError");
         assert_eq!(frontend_kind("Hunter2"), "Error", "free text, even if it looks like a name");
         assert_eq!(frontend_kind("string"), "Error");
+        assert_eq!(frontend_kind("NotAllowedError"), "NotAllowedError");
+        assert_eq!((frontend_command("media_state"), frontend_command("log_frontend_error")), ("media_state", "log_frontend_error"));
+        for bad in ["", "Hunter2", "media_state,", "get_settings,save_settings", "plugin:event|listen"] {
+            assert_eq!(frontend_command(bad), "unknown", "{bad}");
+        }
         assert_eq!(frontend_at("assets/index-DfHyxMgq.js:12:345"), "index.js:12:345");
         assert_eq!(frontend_at("assets/editor-Cy-Z_O1A.js:1:2"), "editor.js:1:2", "hash dropped, even with - or _");
         assert_eq!(frontend_at("assets/DataSettings-BAx3k9Lm.js:7:8"), "DataSettings.js:7:8");

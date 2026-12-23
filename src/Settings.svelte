@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from './lib/ipc';
   import { onMount } from 'svelte';
   import FlyoutLayout from './lib/FlyoutLayout.svelte';
   import Icon from './lib/Icon.svelte';
@@ -82,6 +82,7 @@
     ['hotkey', 'Global hotkey', 'Ctrl+Shift+Space'],
     ['ocr_hotkey', 'Copy text from screen (OCR) hotkey', 'Ctrl+Alt+Shift+T'],
     ['color_hotkey', 'Pick a color hotkey', 'Ctrl+Alt+Shift+C'],
+    ['quick_hotkey', 'Recent copies at the mouse hotkey', 'Ctrl+Alt+V'],
   ] as const;
 
   // Updates (UP-1): the check runs in Rust; this only shows it. Installing needs a click here.
@@ -102,7 +103,7 @@
   }
   const mb = (n: number) => (n / 1e6).toFixed(1);
 
-  // Appearance: look x color mode, applied to both windows at once (the settings-changed event).
+  // Appearance: look x color mode, applied to every window at once (the settings-changed event).
   const looks = [
     ['subtle', 'Subtle', 'Glass, faint corner tints'],
     ['bold', 'Bold', 'Mesh gradient, cards with a hairline'],
@@ -116,11 +117,12 @@
   // Sub-sections, each with the config fields it shows (a tab whose field has an error reads red). The last one is
   // remembered (settingsTab); an unknown one opens General.
   const tabs = [
-    ['general', 'General', ['history_limit', 'start_with_windows']],
+    ['general', 'General', ['start_with_windows']],
     ['appearance', 'Appearance', ['theme', 'mode']],
     ['flyout', 'Flyout', ['flyout_buttons', 'flyout_icon_size', 'flyout_media', 'island_style', 'island_stars', 'island_motion', 'island_glow']],
+    ['clipboard', 'Clipboard', ['history_limit', 'clipboard_ocr']],
     ['modules', 'Modules', ['modules', 'overview']],
-    ['shortcuts', 'Shortcuts', ['hotkey', 'ocr_hotkey', 'color_hotkey']],
+    ['shortcuts', 'Shortcuts', ['hotkey', 'ocr_hotkey', 'color_hotkey', 'quick_hotkey']],
     ['gmail', 'Gmail', []],
     ['updates', 'Updates', ['check_updates']],
     ['data', 'Data', []],
@@ -234,13 +236,6 @@
   <div id="settings-panel" role="tabpanel" aria-labelledby="tab-{tab}">
     {#if tab === 'general'}
       <section class="settings">
-        <label class="labeled">
-          <span>Clipboard history limit</span>
-          <input type="number" min="1" max="100000" bind:value={s.history_limit} class:bad={fieldErr.history_limit} aria-invalid={!!fieldErr.history_limit}
-            aria-describedby={fieldErr.history_limit ? 'err-history_limit' : undefined}
-            oninput={() => edit('history_limit', 500)} onblur={() => flush('history_limit')} onkeydown={enter('history_limit')} />
-          {@render err('history_limit')}
-        </label>
         <label class="check">
           <input type="checkbox" role="switch" class="switch" bind:checked={s.start_with_windows} onchange={() => edit('start_with_windows')} />
           <span>Start with Windows</span>
@@ -279,6 +274,22 @@
         {@render err('flyout_media')}
         {@render err('island_style')}
         {@render err('island_glow')}
+      </section>
+    {:else if tab === 'clipboard'}
+      <section class="settings">
+        <label class="labeled">
+          <span>Clipboard history limit</span>
+          <input type="number" min="1" max="100000" bind:value={s.history_limit} class:bad={fieldErr.history_limit} aria-invalid={!!fieldErr.history_limit}
+            aria-describedby={fieldErr.history_limit ? 'err-history_limit' : undefined}
+            oninput={() => edit('history_limit', 500)} onblur={() => flush('history_limit')} onkeydown={enter('history_limit')} />
+          {@render err('history_limit')}
+        </label>
+        <label class="check">
+          <input type="checkbox" role="switch" class="switch" bind:checked={s.clipboard_ocr} onchange={() => edit('clipboard_ocr')} />
+          <span>Find text in copied images</span>
+        </label>
+        <span class="hint">Lets the search find an image by the words in it. Everything is read on this PC and stored encrypted; turning this off deletes the texts already found.</span>
+        {@render err('clipboard_ocr')}
       </section>
     {:else if tab === 'modules'}
       <section class="settings wide">

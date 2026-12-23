@@ -5,7 +5,11 @@ export interface Settings {
   hotkey: string;
   ocr_hotkey: string;
   color_hotkey: string;
+  /** The recent copies at the mouse (CB-8). */
+  quick_hotkey: string;
   history_limit: number;
+  /** Find text in copied images (CB-10). */
+  clipboard_ocr: boolean;
   modules: Record<string, boolean>;
   start_with_windows: boolean;
   check_updates: boolean;

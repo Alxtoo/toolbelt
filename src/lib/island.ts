@@ -1,6 +1,6 @@
 // The flyout's "island" pill (lib/Island.svelte): which one thing it shows. Pure, tested by scripts/island.test.mjs.
 // Priority, highest first: a fired timer or alarm (until dismissed) > a valid verification code > the next running
-// timer > the playing track. Only types are imported, so node can run it without Tauri.
+// timer (a repeating alarm: in its last hour only) > the playing track. Only types are imported, so node can run it without Tauri.
 import type { Code } from '../modules/mail/types';
 import type { NowPlaying } from '../modules/media/types';
 import type { Timer } from '../modules/timers/types';
@@ -34,7 +34,8 @@ export function pick(timers: Timer[], codes: Code[], np: NowPlaying | null, now:
   if (code) return { kind: 'code', key: `code:${code.at}`, view: 'mail', short: 'Code', long: `Code · ${code.sender}`, code };
   const elapsed = performance.now();
   const remaining = (t: Timer) => t.kind === 'timer' && t.elapsed_due !== undefined ? t.elapsed_due - elapsed : t.due_at - now;
-  const next = timers.filter((t) => t.state === 'active').sort((a, b) => remaining(a) - remaining(b))[0];
+  // A repeating alarm always waits for its next day: it would hide the track all day long.
+  const next = timers.filter((t) => t.state === 'active' && (!t.repeat_days || remaining(t) <= 3_600_000)).sort((a, b) => remaining(a) - remaining(b))[0];
   if (next) {
     const left = countdown(remaining(next));
     return { kind: 'timer', key: `timer:${next.id}`, view: 'timers', short: left, long: `${label(next)} · ${left}`, timer: next };

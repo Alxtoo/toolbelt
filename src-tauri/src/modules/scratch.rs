@@ -4,11 +4,13 @@
 
 pub mod images;
 
+use super::clipboard::images::excerpt;
 use crate::Db;
 use base64::Engine;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -132,6 +134,56 @@ fn note_rename_db(conn: &Connection, id: i64, title: &str) -> Result<(), String>
         0 => Err("That note is gone".into()),
         _ => Ok(()),
     }
+}
+
+/// A match for the search bar (FL-3), never the whole text.
+#[derive(Serialize, Debug, PartialEq)]
+pub(crate) struct Found {
+    /// None: the scratchpad itself.
+    id: Option<i64>,
+    title: String,
+    /// At most 80 characters around the match (the note's start when only its title matches).
+    excerpt: String,
+}
+
+/// The first `max` of the scratchpad (by its text) and the notes (title or text, last edited first) holding `query`, any
+/// case. The database is held to read one text at a time, never to look through it.
+pub(crate) fn search(db: &Mutex<Connection>, query: &str, max: usize) -> rusqlite::Result<Vec<Found>> {
+    const LEN: usize = 78; // and an ellipsis on each side
+    let q = query.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let mut out = Vec::new();
+    if q.is_empty() {
+        return Ok(out);
+    }
+    let pad = load(&db.lock().unwrap())?;
+    if let Some(excerpt) = excerpt(&pad, &q, LEN) {
+        out.push(Found { id: None, title: "Scratchpad".into(), excerpt });
+    }
+    let ids: Vec<i64> = {
+        let conn = db.lock().unwrap();
+        let mut st = conn.prepare("SELECT id FROM notes ORDER BY updated_at DESC, id DESC")?;
+        let r = st.query_map([], |r| r.get(0))?;
+        r.collect::<Result<_, _>>()?
+    };
+    for id in ids {
+        if out.len() >= max {
+            break;
+        }
+        let note = db.lock().unwrap().query_row("SELECT title, text FROM notes WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let Some((title, text)): Option<(String, String)> = note else { continue }; // deleted meanwhile
+        let start = || title.to_lowercase().contains(&q).then(|| excerpt_start(&text, LEN));
+        if let Some(excerpt) = excerpt(&text, &q, LEN).or_else(start) {
+            out.push(Found { id: Some(id), title, excerpt });
+        }
+    }
+    Ok(out)
+}
+
+/// The first `len` characters of `text`, on one line.
+pub(crate) fn excerpt_start(text: &str, len: usize) -> String {
+    let head: String = text.split_whitespace().take(len).collect::<Vec<_>>().join(" ");
+    let cut: String = head.chars().take(len).collect();
+    if cut.len() < head.len() { cut + "…" } else { cut }
 }
 
 /// Saved notes, last edited first (without their text).
@@ -341,6 +393,32 @@ mod tests {
         c.execute("DELETE FROM notes WHERE id = ?1", [a]).unwrap();
         assert_eq!(titles(&c), ["Ideas"]);
         assert_eq!(load(&c).unwrap(), "", "notes never touch the live scratchpad");
+    }
+
+    /// FL-3: at most `max`, the scratchpad first, then the last edited; a short one-line excerpt, never the whole text.
+    #[test]
+    fn search_finds_titles_and_texts() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        store(&c, &format!("{}\n  the CAFÉ\nkey {}", "before ".repeat(500), "after ".repeat(500))).unwrap();
+        let titled = note_create_db(&c, "Café list\nbeans", 1).unwrap();
+        note_rename_db(&c, titled, "Shopping").unwrap();
+        let named = note_create_db(&c, &"nothing here ".repeat(50), 2).unwrap();
+        note_rename_db(&c, named, "Best cafés").unwrap();
+        let c = Mutex::new(c);
+        let found = search(&c, "café", 3).unwrap();
+        assert_eq!(found.iter().map(|f| (f.id, f.title.as_str())).collect::<Vec<_>>(), [(None, "Scratchpad"), (Some(named), "Best cafés"), (Some(titled), "Shopping")]);
+        assert!(found[0].excerpt.contains("the CAFÉ key") && found[0].excerpt.starts_with('…'));
+        assert!(found[1].excerpt.starts_with("nothing here"));
+        assert_eq!(found[2].excerpt, "Café list beans");
+        assert!(found.iter().all(|f| f.excerpt.chars().count() <= 80));
+        assert_eq!(search(&c, " café   key", 3).unwrap().len(), 1, "across lines and spaces");
+        assert_eq!(search(&c, "café", 1).unwrap().len(), 1);
+        for none in ["", "  ", "scratchpad", "zzz"] {
+            assert!(search(&c, none, 3).unwrap().is_empty(), "{none:?}");
+        }
+        assert_eq!(excerpt_start(&"é".repeat(200), 79).chars().count(), 80);
+        assert_eq!(excerpt_start("a\r\n b", 79), "a b");
     }
 
     #[test]

@@ -24,8 +24,8 @@ fn engine() -> windows::core::Result<OcrEngine> {
         .or_else(|_| OcrEngine::TryCreateFromLanguage(&Language::CreateLanguage(&HSTRING::from("en-US"))?))
 }
 
-/// Recognized lines joined with CRLF.
-fn recognize(w: i32, h: i32, px: Vec<u8>) -> windows::core::Result<String> {
+/// Recognized lines joined with CRLF. `px`: w x h pixels, BGRA. Also reads copied images (CB-10).
+pub(crate) fn recognize(w: i32, h: i32, px: Vec<u8>) -> windows::core::Result<String> {
     let k = scale(w, h, OcrEngine::MaxImageDimension()?);
     let (sw, sh) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
     let px = if (sw, sh) == (w as u32, h as u32) {

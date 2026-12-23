@@ -1,6 +1,6 @@
 <script lang="ts">
   // Keep-awake toggle (flyout header icon, or with `label` on the Overview). Synced through `awake-changed`.
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '../../lib/ipc';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
   import Icon from '../../lib/Icon.svelte';

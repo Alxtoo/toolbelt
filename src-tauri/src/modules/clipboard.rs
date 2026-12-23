@@ -1,6 +1,9 @@
 //! Clipboard history (M1): capture via WM_CLIPBOARDUPDATE, store in SQLite, paste back.
 
 mod crypt;
+pub mod images;
+pub mod quick;
+pub mod snippets;
 mod win;
 
 pub use crypt::Keys;
@@ -30,6 +33,8 @@ pub struct Clip {
     pinned: bool,
     created_at: i64,
     collections: Vec<i64>,
+    /// CB-10: the search matched the text in this image, not its label: that text around the match.
+    found: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -74,6 +79,9 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         conn.execute_batch("ALTER TABLE clips ADD COLUMN mac BLOB")?;
     }
     autoincrement(conn)?;
+    // 0.8 (CB-9, CB-10, CB-12): new tables only, so an older Toolbelt still opens the file.
+    images::migrate(conn)?;
+    snippets::migrate(conn)?;
     crypt::migrate(conn)
 }
 
@@ -284,39 +292,72 @@ fn encrypt_legacy_until(conn: &Connection, keys: &Keys, crash_after: usize) -> R
     Ok((sealed, skipped))
 }
 
+/// The columns `clip` maps.
+const CLIP_ROWS: &str = "SELECT c.id, c.kind, c.v, c.text, c.pinned, c.created_at,
+        (SELECT group_concat(collection_id) FROM collection_items WHERE clip_id = c.id)
+ FROM clips c";
+
+/// A `CLIP_ROWS` row with its decrypted text (None: unreadable), cut short for a list.
+fn clip(r: &rusqlite::Row, text: Option<String>) -> rusqlite::Result<Clip> {
+    let colls: Option<String> = r.get(6)?;
+    Ok(Clip {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        text: text.map(|t| t.chars().take(400).collect()).unwrap_or_else(|| UNREADABLE.into()),
+        pinned: r.get(4)?,
+        created_at: r.get(5)?,
+        collections: colls.map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default(),
+        found: None,
+    })
+}
+
 /// `filter`: "recent" | "pinned" | "collection:<id>". The search (substring, case-insensitive) runs here over the
-/// decrypted text: the database only holds ciphertext. Unreadable items match no search.
-fn list(conn: &Connection, keys: &Keys, query: &str, filter: &str) -> rusqlite::Result<Vec<Clip>> {
+/// decrypted text, and the text found in images (CB-10): the database only holds ciphertext. Unreadable items match no
+/// search. `found` is the whole text of an image still to be searched: `excerpts` does it, without the database.
+fn candidates(conn: &Connection, keys: &Keys, query: &str, filter: &str) -> rusqlite::Result<Vec<Clip>> {
     let coll: i64 = filter.strip_prefix("collection:").and_then(|s| s.parse().ok()).unwrap_or(-1);
     let q = query.to_lowercase();
-    let mut stmt = conn.prepare(
-        "SELECT c.id, c.kind, c.v, c.text, c.pinned, c.created_at,
-                (SELECT group_concat(collection_id) FROM collection_items WHERE clip_id = c.id)
-         FROM clips c
+    let mut stmt = conn.prepare(&format!(
+        "{CLIP_ROWS}
          WHERE (?1 != 'pinned' OR c.pinned = 1)
            AND (?2 < 0 OR c.id IN (SELECT clip_id FROM collection_items WHERE collection_id = ?2))
          ORDER BY c.created_at DESC, c.id DESC",
-    )?;
+    ))?;
     let mut rows = stmt.query(params![filter, coll])?;
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
         let text = field_str(keys, r.get(2)?, "text", r.get_ref(3)?).ok().flatten();
+        let mut found = None;
         match &text {
-            Some(t) if !q.is_empty() && !t.to_lowercase().contains(&q) => continue,
+            Some(t) if !q.is_empty() && !t.to_lowercase().contains(&q) => {
+                if r.get_ref(1)?.as_str()? == "image" {
+                    found = images::text(conn, keys, r.get(0)?)?;
+                }
+                if found.is_none() {
+                    continue;
+                }
+            }
             None if !q.is_empty() => continue,
             _ => {}
         }
-        let colls: Option<String> = r.get(6)?;
-        out.push(Clip {
-            id: r.get(0)?,
-            kind: r.get(1)?,
-            text: text.map(|t| t.chars().take(400).collect()).unwrap_or_else(|| UNREADABLE.into()),
-            pinned: r.get(4)?,
-            created_at: r.get(5)?,
-            collections: colls.map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default(),
-        });
+        out.push(Clip { found, ..clip(r, text)? });
     }
     Ok(out)
+}
+
+/// Drops the images whose text doesn't hold `query`; the others get an excerpt around it.
+fn excerpts(clips: Vec<Clip>, query: &str) -> Vec<Clip> {
+    let q = query.to_lowercase();
+    let cut = |c: Clip| match &c.found {
+        Some(t) => images::excerpt(t, &q, 120).map(|x| Clip { found: Some(x), ..c }),
+        None => Some(c),
+    };
+    clips.into_iter().filter_map(cut).collect()
+}
+
+#[cfg(test)]
+fn list(conn: &Connection, keys: &Keys, query: &str, filter: &str) -> rusqlite::Result<Vec<Clip>> {
+    Ok(excerpts(candidates(conn, keys, query, filter)?, query))
 }
 
 /// A row's kind, pin, time and plaintext (`with_data`: the image bytes too). Err(()) inside: unreadable.
@@ -359,6 +400,30 @@ fn load(conn: &Connection, keys: &Keys, id: i64) -> Result<Captured, String> {
     })
 }
 
+/// CB-11: the item as plain text: rich text without its formatting, files as their paths (one per line), an image as the
+/// text found in it.
+fn load_plain(conn: &Connection, keys: &Keys, id: i64) -> Result<Captured, String> {
+    let row = read(conn, keys, id, false).map_err(e)?;
+    let (text, ..) = row.plain.map_err(|_| UNREADABLE_ERR.to_string())?;
+    let text = match row.kind.as_str() {
+        "files" => text.lines().collect::<Vec<_>>().join("\r\n"),
+        "image" => match images::text(conn, keys, id).map_err(e)? {
+            Some(t) if t.is_empty() => return Err("No text found in this image".into()),
+            Some(t) => t,
+            None => return Err("This image's text hasn't been read (Settings → Clipboard)".into()),
+        },
+        _ => text,
+    };
+    Ok(Captured::Text { text, html: None })
+}
+
+/// What a copy or paste of clip `id` puts on the clipboard.
+fn to_write(app: &AppHandle, id: i64, plain: bool) -> R<Captured> {
+    let db = app.state::<Db>();
+    let conn = db.0.lock().unwrap();
+    if plain { load_plain(&conn, &app.state::<Keys>(), id) } else { load(&conn, &app.state::<Keys>(), id) }
+}
+
 // ---------- background task ----------
 
 pub fn setup(app: &AppHandle) {
@@ -389,9 +454,16 @@ pub fn setup(app: &AppHandle) {
         }
         keys
     };
+    let ready = keys.ready();
     app.manage(keys);
+    let (on, read_text) = {
+        let st = app.state::<AppState>();
+        let c = st.config.lock().unwrap();
+        (c.enabled("clipboard"), c.clipboard_ocr)
+    };
+    images::setup(app, on && ready, read_text);
     // An isolated test instance never records the user's real clipboard.
-    let listen = app.state::<AppState>().config.lock().unwrap().enabled("clipboard") && !crate::config::isolated();
+    let listen = on && !crate::config::isolated();
     let app = app.clone();
     // The window is created even when capture is off: it owns private writes (mail codes, MC-5).
     win::start_listener(listen, move |cap| {
@@ -400,6 +472,9 @@ pub fn setup(app: &AppHandle) {
         match r {
             Ok(_) => {
                 let _ = app.emit("clips-changed", ());
+                if matches!(cap, Captured::Image { .. }) {
+                    images::wake(&app);
+                }
             }
             Err(err) => logln!("clipboard store failed: {err}"),
         }
@@ -434,27 +509,42 @@ fn e<E: ToString>(err: E) -> String {
     err.to_string()
 }
 
-#[tauri::command]
-pub fn clip_list(db: State<Db>, keys: State<Keys>, query: String, filter: String) -> R<Vec<Clip>> {
-    list(&db.0.lock().unwrap(), &keys, &query, &filter).map_err(e)
+/// Runs `f` off the UI thread (many rows to decrypt, images to convert).
+pub(crate) async fn off_ui<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(e)?
 }
 
-/// Full text (the list truncates it) and HTML source, for the preview pane.
 #[tauri::command]
-pub fn clip_detail(db: State<Db>, keys: State<Keys>, id: i64) -> R<(String, Option<String>)> {
-    let row = read(&db.0.lock().unwrap(), &keys, id, false).map_err(e)?;
-    Ok(row.plain.map(|(t, h, _)| (t, h)).unwrap_or_else(|_| (UNREADABLE.into(), None)))
+pub async fn clip_list(app: AppHandle, query: String, filter: String) -> R<Vec<Clip>> {
+    off_ui(move || {
+        let clips = candidates(&app.state::<Db>().0.lock().unwrap(), &app.state::<Keys>(), &query, &filter).map_err(e)?;
+        Ok(excerpts(clips, &query))
+    })
+    .await
+}
+
+/// Full text (the list truncates it) and HTML source, for the preview pane; for an image, the text found in it (None:
+/// not read, empty: none found).
+#[tauri::command]
+pub fn clip_detail(db: State<Db>, keys: State<Keys>, id: i64) -> R<(String, Option<String>, Option<String>)> {
+    let conn = db.0.lock().unwrap();
+    let row = read(&conn, &keys, id, false).map_err(e)?;
+    let found = if row.kind == "image" { images::text(&conn, &keys, id).map_err(e)? } else { None };
+    Ok(row.plain.map(|(t, h, _)| (t, h, found)).unwrap_or_else(|_| (UNREADABLE.into(), None, None)))
 }
 
 /// PNG bytes, returned raw (ArrayBuffer on the JS side).
 #[tauri::command]
-pub fn clip_image(db: State<Db>, keys: State<Keys>, id: i64) -> R<tauri::ipc::Response> {
-    let row = read(&db.0.lock().unwrap(), &keys, id, true).map_err(e)?;
-    if row.kind != "image" {
-        return Err("Not an image".into());
-    }
-    let png = row.plain.ok().and_then(|p| p.2).ok_or(UNREADABLE_ERR)?;
-    Ok(tauri::ipc::Response::new(png))
+pub async fn clip_image(app: AppHandle, id: i64) -> R<tauri::ipc::Response> {
+    off_ui(move || {
+        let row = read(&app.state::<Db>().0.lock().unwrap(), &app.state::<Keys>(), id, true).map_err(e)?;
+        if row.kind != "image" {
+            return Err("Not an image".into());
+        }
+        let png = row.plain.ok().and_then(|p| p.2).ok_or(UNREADABLE_ERR)?;
+        Ok(tauri::ipc::Response::new(png))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -469,27 +559,39 @@ pub fn clip_pin(app: AppHandle, db: State<Db>, id: i64, pinned: bool) -> R<()> {
     app.emit("clips-changed", ()).map_err(e)
 }
 
-/// Main window: put the item on the clipboard only.
-#[tauri::command]
-pub fn clip_copy(db: State<Db>, keys: State<Keys>, id: i64) -> R<()> {
-    let cap = load(&db.0.lock().unwrap(), &keys, id)?;
-    win::write(&cap).map(drop)
+/// Every copy command (clips, snippets, the Ctrl+Alt+V menu) runs in here, off the UI thread, one at a time in the order
+/// asked for: a slow image never lands after a newer copy.
+async fn copy_turn(f: impl FnOnce() -> R<()> + Send + 'static) -> R<()> {
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = TURN.lock().await;
+    off_ui(f).await
 }
 
-/// Flyout: put the item on the clipboard, hide the flyout, refocus the previous window, Ctrl+V.
+/// Main window: put the item (`plain`: its text only, CB-11) on the clipboard only.
+#[tauri::command]
+pub async fn clip_copy(app: AppHandle, id: i64, plain: bool) -> R<()> {
+    copy_turn(move || win::write(&to_write(&app, id, plain)?).map(drop)).await
+}
+
+/// Flyout: `paste` a clip (`plain`: its text only, CB-11). An item that can't be read fails here, before the paste
+/// target is claimed, so the same flyout can still paste another one.
+#[tauri::command]
+pub async fn clip_paste(app: AppHandle, id: i64, session: u64, plain: bool) -> R<()> {
+    paste(&app, to_write(&app, id, plain)?, session).await
+}
+
+/// CB-6: puts the item on the clipboard, hides the flyout, refocuses the previous window, sends Ctrl+V.
 /// H2: Ctrl+V only once that window is in the foreground again and the clipboard still holds this item (checked
 /// right before sending); otherwise nothing is sent, a toast says why, and the item stays on the clipboard.
 /// `session` is the flyout session (the `flyout-shown` payload) the click came from: the target is claimed at entry,
 /// once, and only while that session is still open, so a delayed call can't paste into an older or newer target.
 /// R2-01: the session is carried to the end. A stale call touches nothing; the flyout is hidden only if that session is
 /// still open after the clipboard write, and the refocus and Ctrl+V happen only while no newer flyout has opened.
-#[tauri::command]
-pub async fn clip_paste(app: AppHandle, id: i64, session: u64) -> R<()> {
+pub(crate) async fn paste(app: &AppHandle, cap: Captured, session: u64) -> R<()> {
     let state = app.state::<AppState>();
     let Some(target) = state.paste.lock().unwrap().claim(session) else { return Ok(()) };
-    let cap = load(&app.state::<Db>().0.lock().unwrap(), &app.state::<Keys>(), id)?;
     let ours = win::write(&cap)?;
-    let block = match crate::hide_flyout_for(&app, session, target).await {
+    let block = match crate::hide_flyout_for(app, session, target).await {
         None => Err(win::PasteBlock::Superseded),
         Some(marker) => {
             let unchanged = || state.paste.lock().unwrap().unchanged(marker);
@@ -524,7 +626,7 @@ pub async fn clip_paste(app: AppHandle, id: i64, session: u64) -> R<()> {
             let xml = format!(
                 r#"<toast><visual><binding template="ToastGeneric"><text>Not pasted</text><text>{body} The item is on the clipboard: press Ctrl+V.</text></binding></visual><audio silent="true"/></toast>"#
             );
-            if let Err(e) = super::timers::show_toast(&app, &xml, None) {
+            if let Err(e) = super::timers::show_toast(app, &xml, None) {
                 logln!("clipboard: paste toast failed: {e}");
             }
         }
@@ -603,6 +705,33 @@ mod tests {
         c.query_row("SELECT count(*) FROM clips", [], |r| r.get(0)).unwrap()
     }
 
+    /// CB-7: one turn for the three copy commands, first asked first served.
+    #[test]
+    fn copies_land_in_the_order_asked_for() {
+        let landed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let copy = |name: &'static str, ms: u64| {
+            let l = landed.clone();
+            copy_turn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                l.lock().unwrap().push(name);
+                Ok(())
+            })
+        };
+        tauri::async_runtime::block_on(async {
+            let _ = tokio::join!(copy("image", 80), copy("snippet", 20), copy("menu", 0));
+        });
+        assert_eq!(*landed.lock().unwrap(), ["image", "snippet", "menu"]);
+        let sources = [
+            (include_str!("clipboard.rs"), "clip_copy"),
+            (include_str!("clipboard/snippets.rs"), "snippet_copy"),
+            (include_str!("clipboard/quick.rs"), "quick_copy"),
+        ];
+        for (src, name) in sources {
+            let body = src.split(&format!("pub async fn {name}(")).nth(1).unwrap().lines().nth(1).unwrap();
+            assert!(body.contains("copy_turn(move ||"), "{name} takes its turn");
+        }
+    }
+
     #[test]
     fn consecutive_duplicates_collapse() {
         let (c, k) = db();
@@ -663,7 +792,7 @@ mod tests {
         win::test_window();
         let ours = win::write_private("TB-TEST-482913", &|| true).unwrap();
         assert_eq!(win::read_text().as_deref(), Some("TB-TEST-482913"), "the text itself is on the clipboard");
-        assert!(win::read(None).is_none(), "CB-3 must skip a private write");
+        assert!(win::read(None, &Default::default()).unwrap().is_none(), "CB-3 must skip a private write");
         // MC-5 expiry: cleared only while the clipboard still holds our write (marker nonce).
         assert_eq!(win::clear_if_ours(&ours), Ok(true));
         assert_eq!(win::read_text(), None, "cleared");
@@ -813,6 +942,57 @@ mod tests {
         c.execute("DELETE FROM clips WHERE id = 2", []).unwrap();
         let n: i64 = c.query_row("SELECT count(*) FROM collection_items", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0, "foreign keys still cascade after the rebuild");
+    }
+
+    /// CB-11: text only, whatever the kind; an image without a read text is an error, not an empty paste.
+    #[test]
+    fn plain_text_of_every_kind() {
+        let (c, k) = db();
+        let plain = |id| match load_plain(&c, &k, id) {
+            Ok(Captured::Text { text, html: None }) => Ok(text),
+            Ok(_) => panic!("not plain"),
+            Err(err) => Err(err),
+        };
+        let add = |cap: &Captured, now| store(&c, &k, cap, 100, now).unwrap();
+        assert_eq!(plain(add(&Captured::Text { text: "rich".into(), html: Some("<b>rich</b>".into()) }, 1)).unwrap(), "rich");
+        assert_eq!(plain(add(&text("just text"), 2)).unwrap(), "just text");
+        assert_eq!(plain(add(&Captured::Files(vec!["C:\\a.txt".into(), "D:\\b c".into()]), 3)).unwrap(), "C:\\a.txt\r\nD:\\b c");
+        let img = add(&Captured::Image { png: vec![1], w: 1, h: 1 }, 4);
+        assert!(plain(img).unwrap_err().contains("hasn't been read"));
+        images::test_put(&c, &k, img, "ocr", b"");
+        assert_eq!(plain(img).unwrap_err(), "No text found in this image");
+        images::test_put(&c, &k, img, "ocr", b"words");
+        assert_eq!(plain(img).unwrap(), "words");
+        // The formatted copy is untouched.
+        assert!(matches!(load(&c, &k, img).unwrap(), Captured::Image { .. }));
+        c.execute("UPDATE clips SET text = x'00' WHERE id = 1", []).unwrap();
+        assert_eq!(plain(1).unwrap_err(), UNREADABLE_ERR);
+    }
+
+    /// A 0.7 database (sealed rows, none of the 0.8 tables) opens with every clip, and 0.7 can use the file afterwards:
+    /// its own statements still work and leave nothing behind of what they delete.
+    #[test]
+    fn opens_0_7_databases_and_back() {
+        let (c, k) = db();
+        let ids: Vec<i64> = (0..3).map(|i| store(&c, &k, &text(&format!("t{i}")), 100, i).unwrap()).collect();
+        let img = store(&c, &k, &Captured::Image { png: vec![9, 9], w: 1, h: 1 }, 100, 5).unwrap();
+        c.execute_batch("DROP TABLE clip_images; DROP TABLE snippets;").unwrap();
+        let before = raw(&c);
+        for _ in 0..2 {
+            migrate(&c).unwrap();
+            assert_eq!(raw(&c), before, "no clip is touched, however often it runs");
+        }
+        assert_eq!(list(&c, &k, "", "recent").unwrap().len(), 4);
+        let cols: String = c.query_row("SELECT group_concat(name) FROM pragma_table_info('clips')", [], |r| r.get(0)).unwrap();
+        assert_eq!(cols, "id,kind,text,html,data,pinned,created_at,v,mac", "the table 0.7 knows");
+        images::test_put(&c, &k, img, "ocr", b"x");
+        snippets::test_save(&c, &k, "s", "kept");
+        // What 0.7 runs: its insert, its prune, a delete.
+        c.execute("INSERT INTO clips(kind, v, text, html, data, mac, created_at) SELECT kind, v, text, html, data, mac, 9 FROM clips WHERE id = ?1", [ids[0]]).unwrap();
+        prune(&c, 1).unwrap();
+        assert_eq!(count(&c), 1);
+        let n = |t: &str| c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((n("clip_images"), n("snippets")), (0, 1));
     }
 
     /// H2: Ctrl+V only into the intended window while the clipboard still holds our write.

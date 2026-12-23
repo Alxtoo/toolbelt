@@ -1,11 +1,11 @@
 <script lang="ts">
   // Settings → Data (DT-1): export, backups, log folder. Paths are picked and opened in Rust only.
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from './ipc';
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
 
   type Info = { backup: 'taken' | 'not_needed' | 'failed'; backup_error: string | null; backups: number; newest: string | null };
-  type Summary = { path: string; notes: number; images: number; clips: number; skipped_images: number; staging_left: boolean };
+  type Summary = { path: string; notes: number; snippets: number; images: number; clips: number; skipped_images: number; staging_left: boolean };
 
   let info = $state<Info | null>(null);
   let withClips = $state(false);
@@ -25,7 +25,7 @@
         const clips = withClips ? `, ${s.clips} clipboard items` : '';
         const skipped = s.skipped_images ? ` (${s.skipped_images} missing image${s.skipped_images > 1 ? 's' : ''} skipped)` : '';
         const left = s.staging_left ? ' A temporary copy in the Toolbelt data folder could not be removed; it is removed at the next start.' : '';
-        msg = { ok: true, text: `Exported ${s.notes} notes, ${s.images} images${clips}${skipped} to ${s.path}.${left}` };
+        msg = { ok: true, text: `Exported ${s.notes} notes, ${s.snippets} snippets, ${s.images} images${clips}${skipped} to ${s.path}.${left}` };
       }
     } catch (e) {
       msg = { ok: false, text: `Export failed: ${e}` };
@@ -49,7 +49,7 @@
     <input type="checkbox" role="switch" class="switch" bind:checked={withClips} />
     <span>Include clipboard history</span>
   </label>
-  <p class="hint">Exports the database, settings, images, every note and the scratchpad as Markdown, saved colors and converter history. Passwords are never exported.{withClips ? ' Clipboard history is written decrypted, in plain text: keep the export somewhere safe.' : ''}</p>
+  <p class="hint">Exports the database, settings, images, every note and the scratchpad as Markdown, your clipboard snippets (plain text), saved colors and converter history. Passwords are never exported.{withClips ? ' Clipboard history, with the text found in images, is written decrypted, in plain text: keep the export somewhere safe.' : ''}</p>
   <div class="row">
     <button type="button" class="btn primary" disabled={busy} onclick={exportData}><Icon name="download" /> <span class:shimmer={busy}>{busy ? 'Exporting…' : 'Export my data…'}</span></button>
     <button type="button" class="btn" onclick={() => open('backups')}><Icon name="folder" /> Open backups folder</button>

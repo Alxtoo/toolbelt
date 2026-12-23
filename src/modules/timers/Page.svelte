@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '../../lib/ipc';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
   import Beam from '../../lib/Beam.svelte';
   import Digits from '../../lib/Digits.svelte';
   import Icon from '../../lib/Icon.svelte';
   import { relTime } from '../../lib/types';
-  import { PRESETS, clock, create, left, list, name, pending, ticker, urgent, type Timer } from './types';
+  import { DAYS, EVERY_DAY, PRESETS, WEEKDAYS, cancelTitle, clock, create, dayNames, left, list, name, pending, repeats, ticker, urgent, type Timer } from './types';
 
   let timers = $state<Timer[]>([]);
   let now = $state(Date.now());
@@ -16,6 +16,7 @@
   let label = $state('');
   let dur = $state({ h: 0, m: 10, s: 0 });
   let at = $state('');
+  let days = $state(0); // the alarm's weekdays (bits), 0 = once
 
   const active = $derived(timers.filter(pending));
   const recent = $derived(timers.filter((t) => !pending(t)));
@@ -33,7 +34,7 @@
   const startIn = (ms: number) => run(create({ ms, label }), () => (label = ''));
   function setAlarm() {
     const [h, m] = at.split(':').map(Number);
-    if (at) run(create({ at: [h, m], label }), () => ((label = ''), (at = '')));
+    if (at) run(create({ at: [h, m], days, label }), () => ((label = ''), (at = ''), (days = 0)));
   }
   const act = (cmd: string, t: Timer, extra = {}) => run(invoke(cmd, { id: t.id, ...extra }));
 
@@ -60,7 +61,7 @@
 
 <div class="page">
   <form class="quick" onsubmit={add}>
-    <input bind:value={input} oninput={() => (error = '')} placeholder="25m tea · 1h30 laundry · 2h 15m · 14:30 meeting" spellcheck="false" aria-label="Add timer or alarm" />
+    <input bind:value={input} oninput={() => (error = '')} placeholder="25m tea · 1h30 laundry · 14:30 meeting · 7:30 weekdays wake up" spellcheck="false" aria-label="Add timer or alarm" />
     <button type="submit" class="btn primary"><Icon name="plus" /> Add</button>
   </form>
 
@@ -83,8 +84,19 @@
       <span class="k">Alarm at</span>
       <input class="time small" type="time" bind:value={at} aria-label="Alarm time" />
       <button type="submit" class="btn small primary" disabled={!at}><Icon name="alarm" /> Set alarm</button>
-      <span class="hint">today, or tomorrow if that time has passed</span>
+      <span class="hint">{days ? `repeats: ${dayNames(days)}` : 'today, or tomorrow if that time has passed'}</span>
     </form>
+    <div class="line">
+      <span class="k">Repeat</span>
+      <div class="seg" role="group" aria-label="Repeat the alarm on">
+        {#each DAYS as day, i (day)}
+          {@const on = !!(days & (1 << i))}
+          <label class:on title={day}><input type="checkbox" checked={on} aria-label={day} onchange={() => (days ^= 1 << i)} />{day[0]}</label>
+        {/each}
+      </div>
+      <button class="chip" aria-pressed={days === EVERY_DAY} onclick={() => (days = days === EVERY_DAY ? 0 : EVERY_DAY)}>Every day</button>
+      <button class="chip" aria-pressed={days === WEEKDAYS} onclick={() => (days = days === WEEKDAYS ? 0 : WEEKDAYS)}>Weekdays</button>
+    </div>
   </section>
   {#if error}<div class="error">{error}</div>{/if}
 
@@ -95,7 +107,7 @@
       {#if urgent(t, now)}<Beam />{/if}
       <Icon name={t.kind === 'alarm' ? 'alarm' : 'clock'} />
       <span class="label ellipsis">{name(t)}</span>
-      <span class="muted">{t.kind === 'alarm' ? 'Alarm' : 'Timer'} · {paused ? 'Paused' : clock(t.due_at)}</span>
+      <span class="muted">{repeats(t) || `${t.kind === 'alarm' ? 'Alarm' : 'Timer'} · ${paused ? 'Paused' : clock(t.due_at)}`}</span>
       <span class="left" class:paused><Digits text={left(t, now)} /></span>
       <button class="chip" title="Add 1 minute" onclick={() => act('timer_extend', t, { ms: 60_000 })}>+1</button>
       <button class="chip" title="Add 5 minutes" onclick={() => act('timer_extend', t, { ms: 300_000 })}>+5</button>
@@ -103,7 +115,7 @@
         <button class="icon-btn small" title={paused ? 'Resume' : 'Pause'} aria-label="{paused ? 'Resume' : 'Pause'} {name(t)}"
           onclick={() => act(paused ? 'timer_resume' : 'timer_pause', t)}><Icon name={paused ? 'play' : 'pause'} /></button>
       {/if}
-      <button class="icon-btn small danger" title="Cancel" aria-label="Cancel {name(t)}" onclick={() => act('timer_cancel', t)}><Icon name="x" /></button>
+      <button class="icon-btn small danger" title={cancelTitle(t)} aria-label="{cancelTitle(t)}: {name(t)}" onclick={() => act('timer_cancel', t)}><Icon name="x" /></button>
     </div>
   {:else}
     <div class="empty muted">No timers running</div>
@@ -120,6 +132,7 @@
       <span class="label ellipsis">{name(t)}</span>
       <span class="muted" title={new Date(t.due_at).toLocaleString()}>{t.state === 'fired' ? 'Fired' : 'Done'} · {relTime(t.due_at, now)}</span>
       {#if t.state === 'fired'}
+        <button class="btn small" onclick={() => act('timer_snooze', t)}>Snooze 5 min</button>
         <button class="btn small" onclick={() => invoke('timer_dismiss', { id: t.id })}>Dismiss</button>
       {/if}
     </div>
@@ -151,6 +164,7 @@
   .num { width: 58px; }
   .time { width: 110px; }
   .line .btn { margin-left: 4px; }
+  .seg > label { width: 28px; padding: 0; }
   .hint { font-size: var(--fs-xs); }
   .empty { padding: 12px 16px; }
 </style>

@@ -17,15 +17,27 @@ The installer isn't signed yet, so Windows SmartScreen shows a warning on the fi
   | `Ctrl+Shift+Space` | Open the panel |
   | `Ctrl+Alt+Shift+T` | Copy text from the screen |
   | `Ctrl+Alt+Shift+C` | Pick a color |
+  | `Ctrl+Alt+V` | Show the latest copies at the mouse |
 
 - **Clipboard:** type to search, `↑` `↓` to move, `Enter` to paste into the window you were in, `Ctrl+P` to pin, `Delete` to remove. Password managers' copies are never stored.
+  `Ctrl+Alt+V` shows your 10 latest copies in a small menu at the mouse: rest the pointer on one to copy it, then press `Ctrl+V` yourself (the window you type in keeps the focus).
+  - Copied images show as small pictures, and searching also finds them by the words in them (read on your PC by Windows; Settings → Clipboard turns this off and deletes the texts found).
+  - `Shift+Enter` pastes without formatting: just the text, a file's path, or the words in an image. In the `Ctrl+Alt+V` menu, hold `Shift` while pointing; on the Clipboard page, use "Copy as plain text".
+  - **Snippets** (Clipboard page) keep texts you paste often. The first 8 also show at the bottom of the `Ctrl+Alt+V` menu.
+- **Search box:** the panel's search box also starts and finds things, shown above the clips:
+  - `25m tea` or `7:30 weekdays wake up` starts a timer or sets an alarm;
+  - a tool or page by name, in English or French (`ocr`, `keep awake`, `couleur`, `settings`, `réglages`);
+  - snippets, which `Enter` pastes, and notes, which `Enter` opens.
+
+  `Enter` still pastes the first clip that matches, unless the text is a conversion, a timer or exactly a tool's name; `↑` reaches the rows above.
 - **Timers:** type `25m`, `10m tea`, `1h30 laundry` or `14:30 meeting`, or use the Timers page: presets, an h/m/s duration or an alarm time. Running timers get +1 / +5 min and pause.
+  Alarms can repeat: `7:30 daily`, `7:30 weekdays wake up`, `18:00 mon,wed gym` (or `tous les jours`, `semaine`, `lun,mer`), or pick the days on the Timers page. Cancelling the waiting alarm stops the repeats. When something rings, "Snooze 5 min" (also in the notification) brings it back.
 - **Gmail codes:**
   1. Turn on 2-Step Verification for your Google account.
   2. Create an app password at <https://myaccount.google.com/apppasswords>.
   3. Enter your address and that app password under Settings → Codes.
 
-  New codes are copied automatically and cleared after 10 minutes. The password is stored in Windows Credential Manager, and Toolbelt only reads mail (it never marks it read).
+  New codes are copied automatically and cleared after 10 minutes. Toolbelt reconnects by itself when your network changes or comes back. The password is stored in Windows Credential Manager, and Toolbelt only reads mail (it never marks it read).
 - **Media:** the Media page lists every player that reports to Windows (browser tabs, Spotify, …), each with its own controls. Click or drag the progress bar to seek (apps like Spotify or YouTube Music; browser tabs keep a read-only bar).
 - **Colors:** click a swatch to edit it (hex, RGB, HSL) and save it to your palette with a name.
 - **Scratchpad:** "Save as note" keeps a copy of the scratchpad in a list of notes you can reopen, rename, copy and delete.
@@ -43,11 +55,11 @@ The installer isn't signed yet, so Windows SmartScreen shows a warning on the fi
 - **Panel:** the pill at the top of the panel shows the one thing that matters now (a finished timer, a new code, the next timer, the song playing) and opens briefly when it changes; click it to jump to that page.
 - **Modules:** Settings → Modules turns each one on or off and chooses whether it shows on the Overview.
 
-- **Data:** Settings → Data exports everything (database, settings, images, notes as Markdown, colors, converter history; clipboard history only if you tick it) to a folder you pick. Passwords are never exported.
+- **Data:** Settings → Data exports everything (database, settings, images, notes as Markdown, snippets as plain text, colors, converter history; clipboard history only if you tick it) to a folder you pick. Passwords are never exported.
 
 Settings save as you change them (no Save button); a value that can't be used (e.g. a hotkey another app has) shows an error next to it and isn't saved.
 
-Data lives in `%APPDATA%\Toolbelt` (`toolbelt.db`, `config.toml`, `images`). If `config.toml` can't be read, Toolbelt keeps it as `config.toml.bad-<time>`, starts with default settings and says so in Settings. Clipboard history is encrypted for your Windows account (it protects the file if it's copied elsewhere, not against software running as you). Toolbelt backs up `toolbelt.db` to `backups` after each update and otherwise once a day, keeping the 7 newest; to restore one, quit Toolbelt, rename `toolbelt.db`, copy the backup in its place as `toolbelt.db` and start Toolbelt again. Errors are logged to `logs` (no clipboard content, codes, addresses or passwords).
+Data lives in `%APPDATA%\Toolbelt` (`toolbelt.db`, `config.toml`, `images`). If `config.toml` can't be read, Toolbelt keeps it as `config.toml.bad-<time>`, starts with default settings and says so in Settings. Only a setting you change then replaces the file, and never before a copy of it was made. Clipboard history and snippets are encrypted for your Windows account (it protects the file if it's copied elsewhere, not against software running as you). Toolbelt backs up `toolbelt.db` to `backups` after each update and otherwise once a day, keeping the 7 newest; to restore one, quit Toolbelt, rename `toolbelt.db`, copy the backup in its place as `toolbelt.db` and start Toolbelt again. Errors are logged to `logs` (no clipboard content, codes, addresses or passwords).
 
 ## Build
 
@@ -62,7 +74,7 @@ cd src-tauri && cargo test
 
 ### End-to-end test
 
-`pnpm e2e` drives the real app (WebView2) over WebDriver: it builds a debug exe into `G:\tb-tmp\target-e2e` (override with `E2E_TARGET_DIR`; `TB_TMP` moves all of `G:\tb-tmp`), downloads `tauri-driver` and the Microsoft Edge WebDriver matching the installed WebView2 into `G:\tb-tmp\e2e-tools` once, and runs the app as an isolated test instance (`TOOLBELT_DATA_DIR`, SPEC NF-3) on fixtures with very long texts, paths, titles and labels. It never touches your data, your Gmail credential, hotkeys, autostart or the network, and runs beside an open Toolbelt. It opens the main window and the flyout, visits every page at 640×400 and 900×560 (flyout at 380 wide) and fails on uncaught JS errors and anything wider than the window; it also tries Convert suggestions and Overview's Edit layout. Screenshots and `report.json` go to `G:\tb-tmp\e2e-out\<run>`. `--skip-build` reuses the last build, `--keep` keeps the test data folder.
+`pnpm e2e` drives the real app (WebView2) over WebDriver: it builds a debug exe into `G:\tb-tmp\target-e2e` (override with `E2E_TARGET_DIR`; `TB_TMP` moves all of `G:\tb-tmp`), downloads `tauri-driver` and the Microsoft Edge WebDriver matching the installed WebView2 into `G:\tb-tmp\e2e-tools` once, and runs the app as an isolated test instance (`TOOLBELT_DATA_DIR`, SPEC NF-3) on fixtures with very long texts, paths, titles and labels. It never touches your data, your Gmail credential, hotkeys, autostart or the network, and runs beside an open Toolbelt. It opens the main window, the flyout and the recent copies menu, visits every page at 640×400 and 900×560 (flyout at 380 wide, the menu at its real size) and fails on uncaught JS errors and anything wider than the window; it also tries Convert suggestions and Overview's Edit layout. Screenshots and `report.json` go to `G:\tb-tmp\e2e-out\<run>`. `--skip-build` reuses the last build, `--keep` keeps the test data folder.
 
 ### Release
 

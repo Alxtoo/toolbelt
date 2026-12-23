@@ -15,10 +15,11 @@ use serde::Serialize;
 use crate::modules::clipboard::PrivateWrite;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, LazyLock, Mutex, Once};
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::net::TcpStream;
+use tokio::sync::watch;
 use tokio_native_tls::{native_tls, TlsStream};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -32,7 +33,14 @@ const MAX_MAIL_AGE_MS: i64 = 15 * 60_000;
 const KEEP_CODES: usize = 10;
 /// New mail is read in pages of this many messages; the cursor advances after each complete page.
 const PAGE: usize = 10;
-const IDLE_REFRESH: Duration = Duration::from_secs(25 * 60);
+/// IDLE is ended and started again this often: the server must answer, so a connection that died silently is found (and
+/// its mail read after reconnecting) well before that mail gets older than MAX_MAIL_AGE_MS.
+const IDLE_REFRESH: Duration = Duration::from_secs(5 * 60);
+/// Windows reports a network change several times in a row: act once it's been quiet this long, or after the cap.
+const NET_QUIET: Duration = Duration::from_secs(2);
+const NET_CAP: Duration = Duration::from_secs(10);
+/// A network change never starts a connection sooner than this after the previous one (a flapping adapter).
+const NET_GAP: Duration = Duration::from_secs(15);
 /// Hard cap on every IMAP command: a silent connection is dropped and reopened with backoff.
 const CMD_TIMEOUT: Duration = Duration::from_secs(30);
 /// Partial body fetch; extraction stays linear in it (see extract::MAX_HITS / WORD_MAX).
@@ -437,6 +445,7 @@ fn note_read(app: &AppHandle, gen: u64, n: u32) {
 
 /// (Re)starts the session task; any previous one is aborted (its connection dropped, its codes wiped).
 fn start(app: &AppHandle, g: &mut Inner, email: String, password: Zeroizing<String>) {
+    std::thread::spawn(watch_network); // first call only; off the caller's thread (it holds the mail lock)
     reset(g);
     g.configured = true;
     g.conn = Conn::Connecting;
@@ -611,12 +620,13 @@ fn delete() -> Result<(), String> {
     delete_result(entry().and_then(|e| e.delete_credential()))
 }
 
-fn set_address(app: &AppHandle, email: &str) -> Result<(), String> {
+/// `save`: `config::save` for the user's own change, `config::save_auto` for the startup sync.
+fn set_address(app: &AppHandle, email: &str, save: fn(&crate::config::Config) -> Result<(), String>) -> Result<(), String> {
     let st = app.state::<AppState>();
     let mut c = st.config.lock().unwrap();
     let mut new = c.clone();
     new.mail_address = email.into();
-    crate::config::save(&new)?;
+    save(&new)?;
     *c = new;
     Ok(())
 }
@@ -670,6 +680,79 @@ async fn resumed() {
         if SystemTime::now().duration_since(before).unwrap_or_default() > Duration::from_secs(90) {
             return;
         }
+    }
+}
+
+/// When the first network change not yet acted on came (None: nothing new); every change notifies. Only one session task
+/// runs at a time (`start` aborts the previous one), so one "acted on" is enough.
+type Net = watch::Sender<Option<Instant>>;
+/// Windows' network changes (adapter, address, internet access).
+static NETWORK: LazyLock<Net> = LazyLock::new(|| Net::new(None));
+
+fn note_change(net: &Net) {
+    net.send_modify(|first| { first.get_or_insert_with(Instant::now); });
+}
+
+fn acted_on(net: &Net) {
+    net.send_if_modified(|first| {
+        *first = None;
+        false
+    });
+}
+
+/// Subscribes once, for the life of the process. Without it a dead connection is still found by IDLE_REFRESH.
+fn watch_network() {
+    use windows::Networking::Connectivity::{NetworkInformation, NetworkStatusChangedEventHandler};
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let handler = NetworkStatusChangedEventHandler::new(|_| {
+            note_change(&NETWORK);
+            Ok(())
+        });
+        if let Err(e) = NetworkInformation::NetworkStatusChanged(&handler) {
+            crate::logln!("mail: can't watch network changes: {}", e.code());
+        }
+    });
+}
+
+/// Resolves after a network change, once it settled (`quiet` without another one, at most `cap` after the first) and not
+/// before `earliest`. The change counts as acted on only then, so dropping this future (new mail came first) neither loses
+/// it nor starts its `cap` again.
+async fn network_changed(net: &Net, earliest: Instant, quiet: Duration, cap: Duration) {
+    let mut next = net.subscribe();
+    let Some(first) = next.wait_for(Option::is_some).await.ok().and_then(|first| *first) else {
+        return std::future::pending().await;
+    };
+    let cap = first + cap;
+    while Instant::now() < cap && matches!(tokio::time::timeout_at((Instant::now() + quiet).min(cap).into(), next.changed()).await, Ok(Ok(()))) {}
+    tokio::time::sleep_until(earliest.into()).await;
+    acted_on(net);
+}
+
+/// After a fetch, with new mail (`more`) or not. Mail that never pauses skips the IDLE wait, where a network change is
+/// looked at: one whose `cap` has passed (and `earliest`) ends the session here, and counts as acted on.
+#[derive(Debug, PartialEq)]
+enum Next {
+    Reconnect,
+    Fetch,
+    Idle,
+}
+
+fn after_fetch(net: &Net, earliest: Instant, cap: Duration, more: bool) -> Next {
+    let now = Instant::now();
+    let first = *net.borrow();
+    if first.is_some_and(|first| now >= (first + cap).max(earliest)) {
+        acted_on(net);
+        return Next::Reconnect;
+    }
+    if more { Next::Fetch } else { Next::Idle }
+}
+
+/// The wait before the next connection: `backoff`, cut short by a network change (see `network_changed`).
+async fn wait_retry(net: &Net, backoff: Duration, earliest: Instant, quiet: Duration, cap: Duration) {
+    tokio::select! {
+        _ = tokio::time::sleep(backoff) => {}
+        _ = network_changed(net, earliest, quiet, cap) => {}
     }
 }
 
@@ -732,8 +815,15 @@ async fn fetch_new(s: &mut Imap, next: &mut u32, mut on_found: impl FnMut(String
     Ok(read)
 }
 
-/// One connection: EXAMINE INBOX, then fetch new mail / IDLE until an error or a resume from sleep (Ok).
-async fn session(app: &AppHandle, gen: u64, email: &str, password: &str, cursor: &mut Option<(u32, u32)>) -> Result<(), Fail> {
+/// Why a session that didn't fail ended: its connection is likely dead.
+enum Ended {
+    Resumed,
+    NetworkChanged,
+}
+
+/// One connection: EXAMINE INBOX, then fetch new mail / IDLE until an error, a resume from sleep or a network change.
+async fn session(app: &AppHandle, gen: u64, email: &str, password: &str, cursor: &mut Option<(u32, u32)>) -> Result<Ended, Fail> {
+    let earliest = Instant::now() + NET_GAP;
     let mut s = login(email, password).await?;
     let mb = within(CMD_TIMEOUT, async { s.examine("INBOX").await.map_err(other) }).await?;
     let (Some(validity), Some(uid_next)) = (mb.uid_validity, mb.uid_next) else {
@@ -760,8 +850,10 @@ async fn session(app: &AppHandle, gen: u64, email: &str, password: &str, cursor:
             note_read(app, gen, n);
         }
         // Mail that arrived during the fetch shows up as an unsolicited EXISTS: fetch again before idling.
-        if new_mail() {
-            continue;
+        match after_fetch(&NETWORK, earliest, NET_CAP, new_mail()) {
+            Next::Reconnect => return Ok(Ended::NetworkChanged),
+            Next::Fetch => continue,
+            Next::Idle => {}
         }
         let mut idle = s.idle();
         within(CMD_TIMEOUT, async { idle.init().await.map_err(other) }).await?;
@@ -770,7 +862,8 @@ async fn session(app: &AppHandle, gen: u64, email: &str, password: &str, cursor:
             let (wait, _stop) = idle.wait_with_timeout(IDLE_REFRESH);
             tokio::select! {
                 r = within(IDLE_REFRESH + Duration::from_secs(60), async { wait.await.map_err(other) }) => { r?; }
-                _ = resumed() => return Ok(()),
+                _ = resumed() => return Ok(Ended::Resumed),
+                _ = network_changed(&NETWORK, earliest, NET_QUIET, NET_CAP) => return Ok(Ended::NetworkChanged),
             }
         }
         s = within(CMD_TIMEOUT, async { idle.done().await.map_err(other) }).await?;
@@ -780,6 +873,7 @@ async fn session(app: &AppHandle, gen: u64, email: &str, password: &str, cursor:
 async fn run(app: AppHandle, gen: u64, email: String, password: Zeroizing<String>) {
     let mut cursor = None;
     let mut backoff = 5;
+    acted_on(&NETWORK); // changes before the first connection
     loop {
         let t0 = Instant::now();
         let r = session(&app, gen, &email, &password, &mut cursor).await;
@@ -787,7 +881,14 @@ async fn run(app: AppHandle, gen: u64, email: String, password: Zeroizing<String
             backoff = 5; // the connection was healthy for a while
         }
         let msg = match r {
-            Ok(()) => "Reconnecting after sleep".to_string(),
+            // At once: NET_GAP already spaces these out, and a failure of the new connection backs off as usual.
+            Ok(Ended::NetworkChanged) => {
+                if !set_conn(&app, gen, Conn::Connecting, "") {
+                    return;
+                }
+                continue;
+            }
+            Ok(Ended::Resumed) => "Reconnecting after sleep".to_string(),
             // Retrying a rejected password could get the account locked: stop until the user saves again.
             Err(Fail::Auth) => {
                 set_conn(&app, gen, Conn::Error, AUTH_ERROR);
@@ -798,7 +899,7 @@ async fn run(app: AppHandle, gen: u64, email: String, password: Zeroizing<String
         if !set_conn(&app, gen, Conn::Error, &msg) {
             return;
         }
-        tokio::time::sleep(Duration::from_secs(backoff)).await;
+        wait_retry(&NETWORK, Duration::from_secs(backoff), t0 + NET_GAP, NET_QUIET, NET_CAP).await;
         backoff = (backoff * 2).min(300);
         if !set_conn(&app, gen, Conn::Connecting, "") {
             return;
@@ -834,7 +935,7 @@ pub fn setup(app: &AppHandle) {
         Err(_) => &shown,
     };
     if email != shown {
-        if let Err(e) = set_address(app, email) {
+        if let Err(e) = set_address(app, email, crate::config::save_auto) {
             crate::logln!("mail: couldn't update the address in the config: {e}");
         }
     }
@@ -888,7 +989,7 @@ fn commit(app: &AppHandle, g: &mut Inner, email: &str, pw: Zeroizing<String>) ->
         g.configured = true;
     }
     // Display only: on failure the credential still wins at next start.
-    set_address(app, email).map_err(|e| format!("Saved, but the settings file wasn't updated: {e}"))
+    set_address(app, email, crate::config::save).map_err(|e| format!("Saved, but the settings file wasn't updated: {e}"))
 }
 
 async fn test_login(email: String, pw: Zeroizing<String>) -> Result<(), String> {
@@ -944,7 +1045,7 @@ pub async fn mail_forget(app: AppHandle, window: tauri::Window) -> Result<(), St
         forget_state(&mut g);
         // Under the mail lock, so a save can't commit in between. The address is only cleared once the
         // credential is gone: Forget can be retried.
-        (delete().and_then(|_| set_address(&app, "")), m.1.clone())
+        (delete().and_then(|_| set_address(&app, "", crate::config::save)), m.1.clone())
     };
     let drained = barrier(&tx).await;
     refresh(&app);
@@ -1261,6 +1362,97 @@ mod tests {
     fn commands_time_out() {
         let r = tauri::async_runtime::block_on(within(Duration::from_millis(20), std::future::pending::<Result<(), Fail>>()));
         assert!(matches!(r, Err(Fail::Other(m)) if m == "Gmail stopped responding"));
+    }
+
+    /// F5: a silent loss is found (refresh + command timeout), waited out (first backoff) and reconnected (login, EXAMINE,
+    /// two fetches) with minutes to spare before the first mail it hid is too old.
+    #[test]
+    fn silent_loss_is_found_before_mail_gets_old() {
+        let worst = IDLE_REFRESH + CMD_TIMEOUT + Duration::from_secs(5) + Duration::from_secs(30) + 3 * CMD_TIMEOUT;
+        assert!(worst.as_millis() as i64 + 5 * MIN <= MAX_MAIL_AGE_MS, "{worst:?}");
+    }
+
+    /// F5: a network change cuts the backoff short, once per burst, spaced out, and isn't lost when the wait is dropped.
+    #[test]
+    fn network_change_cuts_the_wait_short() {
+        const LONG: Duration = Duration::from_secs(60);
+        let ms = Duration::from_millis;
+        tauri::async_runtime::block_on(async {
+            let net = Net::new(None);
+            // Nothing changed: the backoff applies in full.
+            let t = Instant::now();
+            wait_retry(&net, ms(80), t, ms(1), ms(10)).await;
+            assert!(t.elapsed() >= ms(80));
+
+            // A burst: one wake, and nothing left over for the next wait.
+            note_change(&net);
+            note_change(&net);
+            let t = Instant::now();
+            wait_retry(&net, LONG, t, ms(20), ms(200)).await;
+            assert!(t.elapsed() >= ms(20) && t.elapsed() < LONG / 2);
+            assert!(net.borrow().is_none(), "acted on");
+
+            // Not before `earliest`, however early the change came.
+            note_change(&net);
+            let t = Instant::now();
+            wait_retry(&net, LONG, t + ms(120), ms(1), ms(10)).await;
+            assert!(t.elapsed() >= ms(120));
+
+            // New mail ended the wait first: the change is still pending.
+            note_change(&net);
+            assert!(tokio::time::timeout(ms(20), network_changed(&net, Instant::now(), ms(500), LONG)).await.is_err());
+            assert!(net.borrow().is_some(), "kept for the next wait");
+            acted_on(&net);
+
+            // Changes that never stop: acted on at the cap.
+            let busy = async {
+                loop {
+                    note_change(&net);
+                    tokio::time::sleep(ms(5)).await;
+                }
+            };
+            let t = Instant::now();
+            tokio::select! {
+                _ = network_changed(&net, t, ms(2000), ms(100)) => {}
+                _ = busy => {}
+            }
+            assert!(t.elapsed() >= ms(90) && t.elapsed() < ms(1900));
+        });
+    }
+
+    /// Mail arriving again and again ends each wait early: the cap still counts from the change, not from the last wait.
+    #[test]
+    fn steady_mail_does_not_put_a_network_change_off() {
+        let ms = Duration::from_millis;
+        tauri::async_runtime::block_on(async {
+            let net = Net::new(None);
+            note_change(&net);
+            let t = Instant::now();
+            while tokio::time::timeout(ms(20), network_changed(&net, t, ms(5000), ms(150))).await.is_err() {
+                assert!(t.elapsed() < ms(3000), "never acted on");
+            }
+            assert!(t.elapsed() >= ms(140), "not before the cap: {:?}", t.elapsed());
+            assert!(net.borrow().is_none());
+        });
+    }
+
+    /// Every fetch finding more mail never reaches IDLE: the change still ends the session, at its cap, not before `earliest`.
+    #[test]
+    fn a_network_change_ends_a_session_that_never_idles() {
+        let ms = Duration::from_millis;
+        for (cap, gap) in [(ms(60), ms(0)), (ms(0), ms(60))] {
+            let net = Net::new(None);
+            let t = Instant::now();
+            assert_eq!(after_fetch(&net, t, cap, true), Next::Fetch, "nothing changed");
+            assert_eq!(after_fetch(&net, t, cap, false), Next::Idle);
+            note_change(&net);
+            while after_fetch(&net, t + gap, cap, true) == Next::Fetch {
+                assert!(t.elapsed() < ms(3000), "never acted on");
+                std::thread::sleep(ms(5));
+            }
+            assert!(t.elapsed() >= ms(60), "too early: {:?}", t.elapsed());
+            assert!(net.borrow().is_none(), "acted on");
+        }
     }
 
     #[test]

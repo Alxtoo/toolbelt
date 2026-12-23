@@ -4,8 +4,9 @@
   // The page edits with the live Markdown editor (editor.ts, loaded on demand); the Overview card stays a plain
   // textarea over the same Markdown.
   import type { Editor } from './editor';
+  import { draft } from './draft';
   import { needsRenderer } from './syntax';
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '../../lib/ipc';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
 
@@ -15,9 +16,7 @@
   // svelte-ignore state_referenced_locally
   const id = noteId;
   let value = $state('');
-  // Last typed text, outside Svelte's state: a teardown (switching notes) sees state as it was before the batch
-  // that caused it, so an edit landing in that same batch would be missed by the flush-on-destroy.
-  let typed = '';
+  let ready = $state(false); // the text was read: only then can it be edited
   $effect(() => {
     text = value;
   });
@@ -26,26 +25,22 @@
   let host = $state<HTMLDivElement>();
   let ed: Editor | undefined;
   let gone = false;
-  let timer: number | undefined;
 
-  async function save() {
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    timer = undefined;
-    try {
-      await (id === null ? invoke('scratch_set', { text: typed }) : invoke('note_update', { id, text: typed }));
-      error = '';
-    } catch (err) {
-      error = String(err);
-    }
-  }
-
-  function edited(t: string) {
-    typed = t;
-    clearTimeout(timer);
-    timer = window.setTimeout(save, 500);
-  }
-  const oninput = (e: Event) => edited((e.currentTarget as HTMLTextAreaElement).value);
+  const pad = draft({
+    id,
+    read: () => (id === null ? invoke<string>('scratch_get') : invoke<string>('note_get', { id })),
+    write: (text) => (id === null ? invoke('scratch_set', { text }) : invoke('note_update', { id, text })),
+    show: (t, first) => {
+      ready = true;
+      value = t;
+      if (!page) return;
+      if (first) startEditor(t);
+      else ed?.set(t);
+    },
+    error: (m) => (error = m),
+    typing: () => (page ? !!ed?.view.hasFocus : document.activeElement === area),
+  });
+  const oninput = (e: Event) => pad.edit((e.currentTarget as HTMLTextAreaElement).value);
 
   async function startEditor(t: string) {
     try {
@@ -55,8 +50,8 @@
       if (gone || !host) return;
       ed = createEditor(host, t, {
         label: id === null ? 'Scratchpad' : 'Note',
-        change: (s) => ((value = s), edited(s)),
-        blur: save,
+        change: (s) => ((value = s), pad.edit(s)),
+        blur: pad.save,
         error: (m) => (error = m),
       });
     } catch (err) {
@@ -69,26 +64,14 @@
     ed?.insertImages(files);
   }
 
+  /** Before another note takes this one's place: false when the latest typed text couldn't be saved (the error shows here). */
+  export const save = () => pad.save();
+
   onMount(() => {
-    const get = id === null ? invoke<string>('scratch_get') : invoke<string>('note_get', { id });
-    get.then(
-      (t) => {
-        value = t;
-        if (page) startEditor(t);
-      },
-      (err) => (error = String(err)),
-    );
-    // Edits from the other surface; never overwrite what is being typed here.
-    const un = listen('scratch-changed', async () => {
-      if (id !== null) return;
-      const t = await invoke<string>('scratch_get'); // the event carries no text (H1-01)
-      const typing = page ? ed?.view.hasFocus : document.activeElement === area;
-      if (!gone && !typing && timer === undefined) {
-        value = t;
-        ed?.set(t);
-      }
-    });
-    return () => ((gone = true), save(), ed?.destroy(), un.then((f) => f()));
+    pad.load();
+    // Edits from the other surface; never overwrite what is being typed here. The event carries no text (H1-01).
+    const un = listen('scratch-changed', () => (id === null ? pad.load() : undefined));
+    return () => ((gone = true), pad.close(), ed?.destroy(), un.then((f) => f()));
   });
 </script>
 
@@ -98,10 +81,11 @@
     <!-- svelte-ignore a11y_no_static_element_interactions (keys are for the editor inside) -->
     <div class="md" bind:this={host} onkeydown={(e) => e.key !== 'Escape' && e.stopPropagation()}></div>
   {:else}
-    <textarea bind:this={area} bind:value {oninput} onblur={save} onkeydown={(e) => e.key !== 'Escape' && e.stopPropagation()}
+    <textarea bind:this={area} bind:value readonly={!ready} {oninput} onblur={pad.save} onkeydown={(e) => e.key !== 'Escape' && e.stopPropagation()}
       placeholder="Notes, snippets, anything…" spellcheck="false" aria-label={id === null ? 'Scratchpad' : 'Note'}></textarea>
   {/if}
   {#if error}<div class="error">{error}</div>{/if}
+  {#if error && !ready}<button class="btn small retry" onclick={pad.load}>Retry</button>{/if}
 </div>
 
 <style>
@@ -109,5 +93,6 @@
   .card.page { height: 100%; padding: 16px 20px; background: none; box-shadow: none; border-radius: 0; }
   h3 { margin: 0 0 4px; }
   textarea { font: 12.5px/1.45 'Cascadia Mono', Consolas, monospace; background: var(--bg); resize: none; min-height: 0; height: calc(6 * 1.45em + 14px); }
+  .retry { align-self: flex-start; }
   .md { flex: 1; min-height: 0; }
 </style>

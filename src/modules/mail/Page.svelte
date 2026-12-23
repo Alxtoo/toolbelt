@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '../../lib/ipc';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
   import Beam from '../../lib/Beam.svelte';

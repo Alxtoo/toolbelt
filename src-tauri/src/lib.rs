@@ -4,6 +4,7 @@ mod config;
 mod data;
 mod log;
 mod modules;
+mod search;
 mod tray;
 mod updates;
 
@@ -308,7 +309,7 @@ struct Hotkey {
     keys: String,
 }
 
-/// Global hotkeys to register: the flyout, plus OCR / color picker when those modules are enabled.
+/// Global hotkeys to register: the flyout, plus OCR / color picker / recent copies when those modules are enabled.
 fn hotkeys(c: &Config) -> Vec<Hotkey> {
     let h = |field, purpose, keys: &String| Hotkey { field, purpose, keys: keys.clone() };
     let mut v = vec![h("hotkey", "open the panel", &c.hotkey)];
@@ -317,6 +318,9 @@ fn hotkeys(c: &Config) -> Vec<Hotkey> {
     }
     if c.enabled("colors") {
         v.push(h("color_hotkey", "pick a color", &c.color_hotkey));
+    }
+    if c.enabled("clipboard") {
+        v.push(h("quick_hotkey", "show recent copies", &c.quick_hotkey));
     }
     v
 }
@@ -391,6 +395,7 @@ fn on_hotkey(app: &AppHandle, sc: &Shortcut) {
     match action {
         Some("ocr_hotkey") => modules::ocr::start(app),
         Some("color_hotkey") => modules::colors::start(app),
+        Some("quick_hotkey") => modules::clipboard::quick::toggle(app),
         Some("hotkey") => show_flyout(app),
         _ => {},
     }
@@ -450,7 +455,7 @@ fn get_settings(app: AppHandle) -> Settings {
     settings(&app)
 }
 
-/// Tells both windows (theme, glass) after a save or a Windows transparency change.
+/// Tells every window (theme, glass) after a save or a Windows transparency change.
 pub fn settings_changed(app: &AppHandle) {
     let _ = app.emit("settings-changed", settings(app));
 }
@@ -505,7 +510,7 @@ fn light(c: &Config) -> bool {
 /// The mode last given to the windows: 0 none yet, 1 dark, 2 light.
 static APPLIED_MODE: AtomicU8 = AtomicU8::new(0);
 
-/// Gives both windows the color mode in effect (title bar fallback, the Acrylic / Mica tint), when it changed. Called at
+/// Gives the windows the color mode in effect (title bar fallback, the Acrylic / Mica tint), when it changed. Called at
 /// startup, after a save and on every Windows Personalize change (tray.rs watches the key, live).
 pub fn apply_mode(app: &AppHandle) {
     let light = light(&app.state::<AppState>().config.lock().unwrap());
@@ -513,7 +518,7 @@ pub fn apply_mode(app: &AppHandle) {
         return;
     }
     let theme = if light { tauri::Theme::Light } else { tauri::Theme::Dark };
-    for label in ["flyout", "main"] {
+    for label in ["flyout", "main", "quick"] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.set_theme(Some(theme));
         }
@@ -521,7 +526,7 @@ pub fn apply_mode(app: &AppHandle) {
     apply_backdrops(app, light); // after the theme: the Acrylic tint follows the window's dark-mode attribute
 }
 
-/// Flyout: Acrylic, main: Mica (light or dark), both with Windows 11 rounded corners (neither has a frame). Windows 10 gets neither.
+/// Flyout: Acrylic, main: Mica (light or dark), `quick`: no backdrop (a menu is always opaque), all with Windows 11 rounded corners (none has a frame). Windows 10 gets neither.
 fn apply_backdrops(app: &AppHandle, light: bool) {
     use tauri::window::{Effect, EffectsBuilder};
     if !win11() {
@@ -532,8 +537,8 @@ fn apply_backdrops(app: &AppHandle, light: bool) {
             let _ = w.set_effects(EffectsBuilder::new().effect(effect).build());
         }
     }
-    // Neither window has a Windows frame (main draws its own title bar): ask for the rounded corners explicitly.
-    for label in ["flyout", "main"] {
+    // No window has a Windows frame (main draws its own title bar): ask for the rounded corners explicitly.
+    for label in ["flyout", "main", "quick"] {
         if let Some(Ok(h)) = app.get_webview_window(label).map(|w| w.hwnd()) {
             use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
             let pref = DWMWCP_ROUND;
@@ -597,7 +602,10 @@ fn plan_hotkeys<'a>(old: &'a [Hotkey], new: &'a [Hotkey], failed: &FieldErrors) 
 #[tauri::command]
 fn save_settings(app: AppHandle, st: State<AppState>, patch: Patch) -> Result<Settings, FieldErrors> {
     let general = |e: String| FieldErrors::from([("_".to_string(), e)]);
-    {
+    // Turning "Find text in copied images" off: the texts go before anything is saved (and before the config is locked).
+    let texts_off = patch.get("clipboard_ocr") == Some(&false.into()) && st.config.lock().unwrap().clipboard_ocr;
+    let wipe_failed = |err| general(format!("Not saved: the texts found in images couldn't be deleted ({err})"));
+    modules::clipboard::images::switch_text(&app.state(), &app.state(), texts_off, wipe_failed, || {
         // One read-modify-write under the config lock: a concurrent mail commit can't be undone.
         let mut cur = st.config.lock().unwrap();
         let new = apply_patch(&cur, &patch)?;
@@ -621,7 +629,8 @@ fn save_settings(app: AppHandle, st: State<AppState>, patch: Patch) -> Result<Se
         *failed = errs;
         drop(failed);
         *cur = new;
-    }
+        Ok(cur.clipboard_ocr)
+    })?;
     if let Some(on) = patch.get("start_with_windows").and_then(|v| v.as_bool()) {
         set_autostart(&app, on).map_err(general)?;
         let _ = app.state::<AutostartItem>().0.set_checked(on);
@@ -693,9 +702,29 @@ fn flyout_layout_save(
     Ok(settings(&app))
 }
 
+/// As in src/Settings.svelte (a test compares the two).
+const SETTINGS_TABS: [&str; 9] = ["general", "appearance", "flyout", "clipboard", "modules", "shortcuts", "gmail", "updates", "data"];
+
+/// The views a page may ask for: a page of the main window, `settings:<tab>` or `scratch:<note id>`.
+fn known_view(view: &str) -> bool {
+    match view.split_once(':') {
+        None => matches!(
+            view,
+            "overview" | "clipboard" | "timers" | "mail" | "media" | "scratch" | "colors" | "convert" | "settings" | "about"
+        ),
+        Some(("settings", tab)) => SETTINGS_TABS.contains(&tab),
+        Some(("scratch", id)) => id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<i64>().is_ok(),
+        _ => false,
+    }
+}
+
 #[tauri::command]
-fn open_main(app: AppHandle, view: Option<String>) {
+fn open_main(app: AppHandle, view: Option<String>) -> Result<(), String> {
+    if view.as_deref().is_some_and(|v| !known_view(v)) {
+        return Err("Unknown view".into());
+    }
     open_main_view(&app, view.as_deref());
+    Ok(())
 }
 
 #[tauri::command]
@@ -720,12 +749,9 @@ pub fn run() {
     log::init(config::data_dir().join("logs"));
     let mut cfg = config::load();
     let mut builder = tauri::Builder::default();
-    let mut context = tauri::generate_context!();
+    let context = tauri::generate_context!();
     if isolated {
         config::isolate(&mut cfg);
-        // The windows are built in setup with their WebView2 data (localStorage…) in the test folder, not the real
-        // install's %LOCALAPPDATA%\dev.toolbelt.app.
-        context.config_mut().app.windows.iter_mut().for_each(|w| w.create = false);
     } else {
         // An isolated test instance runs beside the real one instead of handing off to it.
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| show_flyout(app)));
@@ -771,6 +797,7 @@ pub fn run() {
             modules::clipboard::clip_list,
             modules::clipboard::clip_detail,
             modules::clipboard::clip_image,
+            modules::clipboard::images::clip_thumb,
             modules::clipboard::clip_delete,
             modules::clipboard::clip_pin,
             modules::clipboard::clip_copy,
@@ -781,15 +808,28 @@ pub fn run() {
             modules::clipboard::collection_delete,
             modules::clipboard::collection_add,
             modules::clipboard::collection_remove,
+            modules::clipboard::quick::quick_list,
+            modules::clipboard::quick::quick_copy,
+            modules::clipboard::quick::quick_close,
+            modules::clipboard::snippets::snippet_list,
+            modules::clipboard::snippets::snippet_get,
+            modules::clipboard::snippets::snippet_save,
+            modules::clipboard::snippets::snippet_delete,
+            modules::clipboard::snippets::snippet_move,
+            modules::clipboard::snippets::snippet_copy,
+            modules::clipboard::snippets::snippet_paste,
+            search::flyout_search,
             // modules: timers
             modules::timers::timer_list,
             modules::timers::timer_add,
+            modules::timers::timer_preview,
             modules::timers::timer_create,
             modules::timers::timer_extend,
             modules::timers::timer_pause,
             modules::timers::timer_resume,
             modules::timers::timer_cancel,
             modules::timers::timer_dismiss,
+            modules::timers::timer_snooze,
             modules::timers::timer_clear,
             // modules: mail
             modules::mail::mail_status,
@@ -849,10 +889,23 @@ pub fn run() {
             if data::remove_staging(&data::staging_dir()).is_err() {
                 crate::logln!("export: a leftover staging copy couldn't be removed");
             }
-            if isolated {
-                for w in app.config().app.windows.clone() {
-                    tauri::WebviewWindowBuilder::from_config(app.handle(), &w)?.data_directory(config::data_dir().join("webview2")).build()?;
+            modules::clipboard::setup(app.handle()); // module registration
+            modules::timers::setup(app.handle());
+            modules::mail::setup(app.handle());
+            modules::media::setup(app.handle());
+            modules::scratch::setup(app.handle());
+            modules::colors::setup(app.handle());
+            modules::convert::setup(app.handle());
+            updates::setup(app.handle());
+            // The windows come after the modules (`create: false` in tauri.conf.json): creating one runs the message loop, and
+            // with it the commands of the pages already loading, which need every module's state above.
+            for w in app.config().app.windows.clone() {
+                let mut b = tauri::WebviewWindowBuilder::from_config(app.handle(), &w)?;
+                if isolated {
+                    // WebView2 data (localStorage…) in the test folder, not the real install's %LOCALAPPDATA%\dev.toolbelt.app.
+                    b = b.data_directory(config::data_dir().join("webview2"));
                 }
+                b.build()?;
             }
             // Windows created on a monitor with another scale than the one their size was computed for
             // (e.g. launched from a 150% screen) start too small: re-apply the logical sizes there.
@@ -865,20 +918,13 @@ pub fn run() {
                 let _ = w.center();
             }
             apply_mode(app.handle());
+            // Last, since they act on the windows: a click or a hotkey before would be lost.
             build_tray(app)?;
             tray::setup(app.handle());
             let cfg = app.state::<AppState>().config.lock().unwrap().clone();
             let errs = register_hotkeys(app.handle(), &cfg);
             log_hotkey_errors(&errs);
             *app.state::<AppState>().hotkey_errors.lock().unwrap() = errs;
-            modules::clipboard::setup(app.handle()); // module registration
-            modules::timers::setup(app.handle());
-            modules::mail::setup(app.handle());
-            modules::media::setup(app.handle());
-            modules::scratch::setup(app.handle());
-            modules::colors::setup(app.handle());
-            modules::convert::setup(app.handle());
-            updates::setup(app.handle());
             Ok(())
         })
         .on_window_event(|w, ev| match (w.label(), ev) {
@@ -908,6 +954,15 @@ pub fn run() {
                     }
                 });
             }
+            ("quick", WindowEvent::CloseRequested { api, .. }) => {
+                api.prevent_close();
+                modules::clipboard::quick::close(w.app_handle());
+            }
+            // Same tao resize as above, when the scale changes only once the menu is shown.
+            ("quick", WindowEvent::ScaleFactorChanged { .. }) => {
+                let app = w.app_handle().clone();
+                std::thread::spawn(move || modules::clipboard::quick::replace(&app));
+            }
             _ => {}
         })
         .build(context)
@@ -931,10 +986,11 @@ mod tests {
 
     #[test]
     fn disabled_capture_hotkeys_do_not_intercept_flyout() {
-        for field in ["ocr", "colors"] {
+        let d = Config::default();
+        for (module, keys) in [("ocr", &d.ocr_hotkey), ("colors", &d.color_hotkey), ("clipboard", &d.quick_hotkey)] {
             let mut c = Config::default();
-            c.modules.insert(field.into(), false);
-            c.hotkey = if field == "ocr" { c.ocr_hotkey.clone() } else { c.color_hotkey.clone() };
+            c.modules.insert(module.into(), false);
+            c.hotkey = keys.clone();
             assert!(check_hotkeys(&hotkeys(&c)).is_empty());
             assert_eq!(hotkey_action(&c, &c.hotkey.parse().unwrap()), Some("hotkey"));
         }
@@ -943,6 +999,21 @@ mod tests {
             assert_eq!(hotkey_action(&c, &h.keys.parse().unwrap()), Some(h.field));
         }
         assert_eq!(hotkey_action(&c, &"Ctrl+Alt+9".parse().unwrap()), None);
+    }
+
+    #[test]
+    fn views_a_page_may_open() {
+        for v in ["overview", "settings", "settings:gmail", "about", "scratch", "scratch:12", "timers", "mail"] {
+            assert!(known_view(v), "{v}");
+        }
+        // The tabs of the Settings page, no more and no fewer.
+        let page = include_str!("../../src/Settings.svelte");
+        let tabs = page.split("const tabs = [").nth(1).unwrap().split("] as const;").next().unwrap();
+        let ids: Vec<&str> = tabs.lines().filter_map(|l| l.trim().strip_prefix("['")?.split('\'').next()).collect();
+        assert_eq!(ids, SETTINGS_TABS);
+        for v in ["settings:nope", "settings:General", "", ":", "nope", "scratch:", "scratch:-1", "scratch:+1", "scratch:1x", "scratch:1:2", "scratch:99999999999999999999", "settings:", "settings:<b>", "timers:1", "ocr"] {
+            assert!(!known_view(v), "{v}");
+        }
     }
 
     /// H2: a paste claims the target of the session it was clicked in, once; dismissing or reopening voids it.

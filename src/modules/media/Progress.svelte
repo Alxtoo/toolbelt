@@ -34,7 +34,7 @@
 
 {#if np.can_seek}
   <div class="seek">
-    <div class="bar"><span class:now={held !== null || sent !== null} style:width="{pct(pos)}%"></span></div>
+    <div class="bar"><span style:width="{pct(pos)}%"></span></div>
     <input type="range" min="0" max={t.duration} step="1000" value={pos} aria-label="Seek" aria-valuetext="{fmt(pos)} of {fmt(t.duration)}"
       oninput={(e) => (held = +e.currentTarget.value)} onchange={(e) => commit(+e.currentTarget.value)} {onpointermove} onpointerleave={() => (hover = null)} />
     {#if tip !== null}<span class="tip" style:left="clamp(36px, {pct(tip)}%, calc(100% - 36px))">{fmt(tip)} / {fmt(t.duration)}</span>{/if}
@@ -48,8 +48,7 @@
      seeking stays discoverable. */
   .bar { height: 2px; border-radius: 2px; background: rgb(var(--ink) / 0.08); transition: height var(--fast); }
   .bar.plain { margin-top: 7px; }
-  .bar span { display: block; height: 100%; border-radius: 2px; background: rgb(var(--ink) / 0.45); transition: width 1s linear, background var(--fast); }
-  .bar span.now { transition: none; }
+  .bar span { display: block; height: 100%; border-radius: 2px; background: rgb(var(--ink) / 0.45); transition: background var(--fast); } /* the width steps once per tick: animating it would repaint at the monitor's rate (NF-1) */
   .seek { position: relative; margin-top: 2px; height: 13px; display: flex; flex-direction: column; justify-content: center; }
   .seek:hover .bar { height: 4px; }
   .seek:hover .bar span { background: rgb(var(--ink) / 0.7); }

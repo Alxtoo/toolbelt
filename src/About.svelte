@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { getVersion } from '@tauri-apps/api/app';
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from './lib/ipc';
   import { onMount } from 'svelte';
   import Icon from './lib/Icon.svelte';
   import { showTab } from './lib/settingsTab.svelte';
@@ -29,9 +29,10 @@
     [settings?.hotkey, 'Open the panel'],
     [settings?.ocr_hotkey, 'Copy text from the screen'],
     [settings?.color_hotkey, 'Pick a color'],
+    [settings?.quick_hotkey, 'Show recent copies at the mouse'],
   ] as const);
   const keys = [
-    ['Clipboard', '↑ ↓ move · Enter paste (panel) or copy · Ctrl+P pin · Delete remove · Esc close'],
+    ['Clipboard', '↑ ↓ move · Enter paste (panel) or copy · Shift+Enter paste without formatting (panel) · Ctrl+P pin · Delete remove · Esc close'],
     ['Convert', '↑ ↓ pick a suggestion · Enter / Tab insert it · Enter copies the result · Shift+Enter always copies · Esc close the list'],
   ];
 

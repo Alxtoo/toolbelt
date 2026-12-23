@@ -65,6 +65,7 @@ features = [
   "Graphics_Imaging",
   "Media_Control",
   "Media_Ocr",
+  "Networking_Connectivity",
   "Security_Cryptography",
   "Storage_Streams",
   "UI_Notifications",

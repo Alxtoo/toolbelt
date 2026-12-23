@@ -8,7 +8,7 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { Language, LanguageSupport, syntaxTree } from '@codemirror/language';
 import { markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
 import type { MarkdownConfig, MarkdownParser } from '@lezer/markdown';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../lib/ipc';
 import DOMPurify from 'dompurify';
 import TurndownService from 'turndown';
 import { pending, release, reserve, spanOf } from './pending';

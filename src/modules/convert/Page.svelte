@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '../../lib/ipc';
   import { emitTo } from '@tauri-apps/api/event';
   import { tick } from 'svelte';
   import { jump } from '../../About.svelte';

@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '../../lib/ipc';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
   import Beam from '../../lib/Beam.svelte';
   import Digits from '../../lib/Digits.svelte';
   import Icon from '../../lib/Icon.svelte';
-  import { PRESETS, create, left, list, name, pending, ticker, urgent, type Timer } from './types';
+  import { PRESETS, cancelTitle, create, left, list, name, pending, repeats, ticker, urgent, type Timer } from './types';
 
   // big: the Overview's timer list; otherwise the flyout tile (next timer, "+N more", add on click).
   let { big = false }: { big?: boolean } = $props();
@@ -59,6 +59,7 @@
 
   const cancel = (t: Timer) => invoke('timer_cancel', { id: t.id });
   const dismiss = (t: Timer) => invoke('timer_dismiss', { id: t.id });
+  const snooze = (t: Timer) => invoke('timer_snooze', { id: t.id }).catch((err) => (error = String(err)));
   const focus = (el: HTMLInputElement, on: boolean) => void (on && el.focus());
 </script>
 
@@ -80,11 +81,13 @@
     {#each shown as t (t.id)}
       <div class="row" class:fired={t.state === 'fired'}>
         <span class="label ellipsis">{name(t)}</span>
+        {#if repeats(t)}<span class="repeat ellipsis">{repeats(t)}</span>{/if}
         {#if t.state === 'fired'}
+          <button class="btn small" onclick={() => snooze(t)}>Snooze 5 min</button>
           <button class="btn small" onclick={() => dismiss(t)}>Dismiss</button>
         {:else}
           <span class="left"><Digits text={left(t, now)} /></span>
-          <button class="icon-btn small danger" title="Cancel" aria-label="Cancel {name(t)}" onclick={() => cancel(t)}><Icon name="x" /></button>
+          <button class="icon-btn small danger" title={cancelTitle(t)} aria-label="{cancelTitle(t)}: {name(t)}" onclick={() => cancel(t)}><Icon name="x" /></button>
         {/if}
       </div>
     {:else}
@@ -93,13 +96,16 @@
     {@render field(false)}
   {:else}
     <div class="row head" class:fired={next?.state === 'fired'}>
-      <span class="label ellipsis">{next ? name(next) : 'Timers'}</span>
+      <span class="label ellipsis" title={(next && repeats(next)) || undefined}>{next ? name(next) : 'Timers'}</span>
       {#if next && pending(next)}
-        <button class="icon-btn small danger" title="Cancel" aria-label="Cancel {name(next)}" onclick={() => cancel(next)}><Icon name="x" /></button>
+        <button class="icon-btn small danger" title={cancelTitle(next)} aria-label="{cancelTitle(next)}: {name(next)}" onclick={() => cancel(next)}><Icon name="x" /></button>
       {/if}
     </div>
     {#if next?.state === 'fired'}
-      <button class="btn small big-btn" onclick={() => dismiss(next)}>Dismiss</button>
+      <div class="done">
+        <button class="btn small" onclick={() => snooze(next)}>Snooze 5 min</button>
+        <button class="btn small stop" onclick={() => dismiss(next)}>Dismiss</button>
+      </div>
     {:else if next}
       <span class="countdown" class:paused={next.state === 'paused'} title={next.state === 'paused' ? 'Paused' : undefined}><Digits text={left(next, now)} /></span>
     {:else}
@@ -128,8 +134,11 @@
   .row.fired .label { color: var(--red); }
   .countdown { font: 600 18px/1.3 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; color: var(--amber); }
   .countdown.muted, .countdown.paused { color: var(--muted); }
-  .left { font-weight: 600; font-size: var(--fs-lg); font-variant-numeric: tabular-nums; color: var(--amber); }
-  .big-btn { align-self: flex-start; margin: 2px 0; color: var(--red); }
+  .left { flex: none; font-weight: 600; font-size: var(--fs-lg); font-variant-numeric: tabular-nums; color: var(--amber); }
+  .repeat { flex: none; max-width: 60%; color: var(--muted); font-size: var(--fs-sm); }
+  .done { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0; }
+  .done .btn { padding: 0 6px; }
+  .stop { color: var(--red); }
   .foot { display: flex; align-items: center; gap: 2px; color: var(--muted); font-size: var(--fs-sm); }
   .add { align-self: flex-start; padding: 0 4px; }
   .none { padding: 2px 0 4px; }

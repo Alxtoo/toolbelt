@@ -320,9 +320,11 @@ mod tests {
         let _ = crate::config::parse(&format!("history_limit = \"{S}\"\n"));
         let _ = crate::config::parse(&format!("history_limit = 1\n{S} = = 3\n"));
         crate::logln!("mail: login failed: server said \"{S}\" for {S}@gmail.com via https://x.test/{S}");
-        crate::data::log_frontend(&format!("Error {S}"), &format!("note text {S}"));
-        crate::data::log_frontend(S, &format!("assets/{S}-B1xabcde.js:1:2"));
-        crate::data::log_frontend("TypeError", "assets/index-B1xabcde.js:12:345");
+        crate::data::log_frontend("main", &format!("Error {S}"), &format!("note text {S}"), None);
+        crate::data::log_frontend("main", S, &format!("assets/{S}-B1xabcde.js:1:2"), None);
+        crate::data::log_frontend("main", "TypeError", "assets/index-B1xabcde.js:12:345", None);
+        crate::data::log_frontend("quick", S, S, Some(S));
+        crate::data::log_frontend("flyout", "acl", "", Some("media_state"));
         // R2-07: export and backup failures whose error quotes the destination (SQLite's VACUUM INTO does).
         let dest = std::env::temp_dir().join(format!("{S} dir")).join("toolbelt.db");
         let c = rusqlite::Connection::open_in_memory().unwrap();
@@ -345,12 +347,13 @@ mod tests {
         drop(g);
         let log = read_all(&d);
         assert!(!log.contains(S), "{log}");
-        for ctx in ["config.toml invalid at line 1", "config.toml invalid at line 2", "mail: login failed", "frontend: Error at unknown",
-                    "frontend: TypeError at index.js:12:345", "hotkeys: ocr_hotkey not registered", r"\Users\<user>\AppData",
+        for ctx in ["config.toml invalid at line 1", "config.toml invalid at line 2", "mail: login failed", "frontend[main]: Error at unknown",
+                    "frontend[main]: TypeError at index.js:12:345", "frontend[quick]: command unknown refused (error)",
+                    "frontend[flyout]: command media_state refused (acl)", "hotkeys: ocr_hotkey not registered", r"\Users\<user>\AppData",
                     "(message not logged)", "literal panic", "export failed: VACUUM INTO failed", "backup FAILED (before migrating): can't create the backups folder"] {
             assert!(log.contains(ctx), "missing {ctx:?} in {log}");
         }
-        assert_eq!(log.matches("frontend: Error at unknown").count(), 2);
+        assert_eq!(log.matches("frontend[main]: Error at unknown").count(), 2);
         let user = std::path::Path::new(&profile).file_name().unwrap().to_string_lossy().into_owned();
         assert!(!log.contains(&format!(r"\{user}\")), "the profile folder name is replaced");
         std::fs::remove_dir_all(&d).unwrap();

@@ -29,6 +29,9 @@ const SUBJECT_GAP: usize = 40;
 const YEAR_GAP: usize = 15;
 /// Right before a token (after optional "number"/"no."/"#"...), these label it as another number.
 const LABELED: &[&str] = &["account", "acct", "compte", "customer", "client", "order", "invoice", "ref", "reference"];
+/// The same for a device, session or version number, but these nouns also just end a phrase that introduces the code
+/// ("code for your new device: 845921", or the code on its own line): see `labeled`.
+const LABELED_THING: &[&str] = &["device", "appareil", "session", "version"];
 const LABEL_FILLER: &[&str] = &["number", "no.", "no", "n°", "nº", "numéro", "num", "id", "#", ":"];
 /// Keyword hits kept (earliest first): bounds the work on hostile 256 KiB bodies.
 const MAX_HITS: usize = 200;
@@ -46,7 +49,7 @@ struct Tok {
 }
 
 fn find(text: &str, max_gap: usize) -> Option<String> {
-    let c = normalize(text);
+    let (c, breaks) = normalize(text);
     // Char-for-char lowercase, so indexes match `c`.
     let l: Vec<char> = c.iter().map(|ch| ch.to_lowercase().next().unwrap_or(*ch)).collect();
     let kws = keyword_spans(&l); // sorted by start, non-overlapping
@@ -67,14 +70,16 @@ fn find(text: &str, max_gap: usize) -> Option<String> {
             };
             (gap <= limit).then_some((gap, t))
         })
-        .filter(|(_, t)| plausible(&c, &l, t))
+        .filter(|(_, t)| plausible(&c, &l, &breaks, t))
         .min_by_key(|(gap, t)| (*gap, t.start))
         .map(|(_, t)| t.code)
 }
 
-/// Whitespace runs -> one space; zero-width chars (mail preheaders) dropped.
-fn normalize(s: &str) -> Vec<char> {
+/// Whitespace runs -> one space; zero-width chars (mail preheaders) dropped. Also the positions (ascending) of the
+/// spaces that stand for a line break.
+fn normalize(s: &str) -> (Vec<char>, Vec<usize>) {
     let mut v: Vec<char> = Vec::with_capacity(s.len());
+    let mut breaks = vec![];
     for ch in s.chars() {
         if matches!(ch, '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}' | '\u{00ad}' | '\u{034f}') {
             continue;
@@ -84,8 +89,11 @@ fn normalize(s: &str) -> Vec<char> {
         } else if v.last().is_some_and(|&p| p != ' ') {
             v.push(' ');
         }
+        if ch == '\n' && v.last() == Some(&' ') && breaks.last() != Some(&(v.len() - 1)) {
+            breaks.push(v.len() - 1);
+        }
     }
-    v
+    (v, breaks)
 }
 
 /// Positions in `hay[from..to]` where `w` occurs as a whole word (boundaries only checked on alphanumeric
@@ -153,7 +161,7 @@ fn candidates(c: &[char]) -> Vec<Tok> {
     out
 }
 
-fn plausible(c: &[char], l: &[char], t: &Tok) -> bool {
+fn plausible(c: &[char], l: &[char], breaks: &[usize], t: &Tok) -> bool {
     let (s, e) = (t.start, t.end);
     let before = |k: usize| if s >= k { c[s - k] } else { ' ' };
     let at = |i: usize| c.get(i).copied().unwrap_or(' ');
@@ -189,23 +197,33 @@ fn plausible(c: &[char], l: &[char], t: &Tok) -> bool {
     {
         return false;
     }
-    if labeled(l, s) {
+    if labeled(l, s, s > 0 && breaks.binary_search(&(s - 1)).is_ok()) {
         return false;
     }
     !OTHER_NUMBER.iter().any(|w| has_word(l, s.saturating_sub(20), s, w))
 }
 
 /// "account 482913", "customer no. 4821", "compte n° 4821": the word right before the token (skipping
-/// "number", "no.", "#"...) labels it as another kind of number.
-fn labeled(l: &[char], s: usize) -> bool {
-    let pre: String = l[s.saturating_sub(40)..s].iter().collect();
+/// "number", "no.", "#"...) labels it as another kind of number. A `LABELED_THING` doesn't when the token starts a line
+/// (`own_line`) or follows "<code word> ... device:" in the same sentence: that introduces the code.
+fn labeled(l: &[char], s: usize, own_line: bool) -> bool {
+    let from = s.saturating_sub(40);
+    let pre: String = l[from..s].iter().collect();
     let word = pre
         .split(' ')
         .rev()
         .map(|w| w.trim_end_matches([':', '#']))
         .filter(|w| !w.is_empty())
         .find(|w| !LABEL_FILLER.contains(w));
-    word.is_some_and(|w| LABELED.contains(&w))
+    let Some(w) = word else { return false };
+    // "l'appareil", "(device"
+    let thing = w.rsplit(['\'', '’', '(']).next().unwrap_or(w);
+    if !LABELED_THING.contains(&thing) {
+        return LABELED.contains(&w);
+    }
+    let sentence = from + l[from..s].iter().rposition(|c| ".!?".contains(*c)).map_or(0, |i| i + 1);
+    let introduces = pre.trim_end().ends_with(&format!("{thing}:")) || pre.trim_end().ends_with(&format!("{thing} :"));
+    !own_line && !(introduces && KEYWORDS.iter().any(|k| has_word(l, sentence, s, k)))
 }
 
 #[cfg(test)]
@@ -251,6 +269,15 @@ mod tests {
         ("Example", "Sign in", "Code: PIN1234", Some("PIN1234")),
         ("Example", "Sign in", "Code by a7k2p9", None),
         ("Example", "Security notice", "Verification for account 482913", None),
+        // F5: a device / session / version number isn't the code...
+        ("Example", "Your verification code for device 1234", "Your verification code is 845921", Some("845921")),
+        ("Exemple", "Votre code de vérification pour l'appareil 1234", "Votre code de vérification est 845921", Some("845921")),
+        ("Example", "Verify your device", "Device: 1234 Code: 845921", Some("845921")),
+        ("Example", "Code request", "Verification for session no. 48213, app version 8020", None),
+        // ...but those words often come right before the real one.
+        ("Example", "Sign in", "Verification code for your new device: 845921", Some("845921")),
+        ("Exemple", "Connexion", "Code de vérification pour votre appareil : 845921", Some("845921")),
+        ("Example", "Sign in", "Enter this code on your new device\n\n845921\n\nIt expires soon.", Some("845921")),
     ];
 
     #[test]

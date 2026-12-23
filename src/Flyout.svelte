@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from './lib/ipc';
   import { listen } from '@tauri-apps/api/event';
   import { onMount, tick } from 'svelte';
   import Icon from './lib/Icon.svelte';
@@ -68,6 +68,9 @@
   const conv = $derived(on('convert') ? convert(query) : null);
   const sug = $derived(on('convert') && looksLikeConversion(query) ? suggest(query, caret.start, caret.end, freq) : null);
   const chips = $derived(sug?.items.slice(0, 4) ?? []);
+  // The search bar also starts things (FL-3): two examples, of what is on.
+  const examples = $derived([on('timers') && '25m tea', on('convert') && '10 km to mi'].filter(Boolean).join(', '));
+  const placeholder = $derived(examples ? `Search or type ${examples}…` : 'Search…');
   const rec = recorder((a) => invoke('convert_record', a));
   const loadHistory = async () => (history = await invoke<Entry[]>('convert_history').catch(() => history));
   const syncCaret = () => input && (caret = { start: input.selectionStart ?? 0, end: input.selectionEnd ?? 0 });
@@ -167,7 +170,7 @@
     </div>
   {/if}
   {#if on('clipboard')}
-    <input bind:this={input} bind:value={query} class="search" placeholder="Search clipboard…" spellcheck="false" aria-label="Search clipboard"
+    <input bind:this={input} bind:value={query} class="search" {placeholder} spellcheck="false" aria-label="Search or type a command"
       oninput={syncCaret} onkeyup={syncCaret} onclick={syncCaret} onselect={syncCaret} onkeydown={onsearchkey} />
     {#if chips.length}
       <div class="chips" role="group" aria-label="Conversion suggestions (Tab inserts the first)">
@@ -178,7 +181,7 @@
         {/each}
       </div>
     {/if}
-    <ClipboardCard {query} {conv} onconvcopy={copied} />
+    <ClipboardCard bind:query {conv} onconvcopy={copied} {on} />
   {/if}
 </div>
 

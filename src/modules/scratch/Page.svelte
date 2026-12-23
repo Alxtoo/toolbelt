@@ -1,14 +1,16 @@
 <script lang="ts">
   // Scratchpad page: saved notes on the left (resizable), the live scratchpad or the open note on the right.
   import { edges } from '../../lib/edges';
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '../../lib/ipc';
   import { listen } from '@tauri-apps/api/event';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Icon from '../../lib/Icon.svelte';
   import Splitter from '../../lib/Splitter.svelte';
   import { relTime } from '../../lib/types';
   import { ticker } from '../timers/types';
   import Card from './Card.svelte';
+  import { forget } from './draft';
+  import { wanted } from './wanted.svelte';
 
   interface Note {
     id: number;
@@ -18,7 +20,8 @@
   }
 
   let notes = $state<Note[]>([]);
-  let open = $state<number | null>(null); // null = the live scratchpad
+  // null = the live scratchpad. Opened on a note (FL-3), the page starts there.
+  let open = $state<number | null>(untrack(() => wanted.note?.id ?? null));
   let text = $state(''); // what the editor shows (bound to the Card)
   let listW = $state(220);
   let renaming = $state<number | null>(null);
@@ -43,6 +46,20 @@
     const un = listen('notes-changed', load);
     const stop = ticker(() => (now = Date.now()), 30_000); // relative times, only while shown
     return () => (un.then((f) => f()), stop());
+  });
+
+  // Switching notes: what was typed in the current one is saved first; if that fails, it stays open with its error.
+  let turn = 0;
+  async function go(id: number | null) {
+    const mine = ++turn;
+    if (id === open || (card && !(await card.save()))) return;
+    if (mine === turn) open = id;
+  }
+  $effect(() => {
+    const { note } = wanted;
+    if (!note) return;
+    wanted.note = null;
+    untrack(() => go(note.id));
   });
 
   const flash = (msg: string) => {
@@ -86,7 +103,7 @@
     }
     confirmDel = null;
     if (open === n.id) open = null;
-    await invoke('note_delete', { id: n.id }).catch(fail);
+    await invoke('note_delete', { id: n.id }).then(() => forget(n.id), fail);
   }
 
   // Exports (SP-4) work on what is on screen, saved or not.
@@ -120,7 +137,7 @@
 
 <div class="page" style:grid-template-columns="minmax(0, {listW}px) auto minmax(240px, 1fr)">
   <nav aria-label="Notes" use:edges>
-    <button class="item" class:sel={open === null} onclick={() => (open = null)}>
+    <button class="item" class:sel={open === null} onclick={() => go(null)}>
       <Icon name="notebook" /><span class="grow">Scratchpad</span>
     </button>
     <div class="section heading">Saved notes</div>
@@ -130,7 +147,7 @@
           onkeydown={(e) => (e.key === 'Enter' ? rename() : e.key === 'Escape' ? (renaming = null) : null)} />
       {:else}
         <div class="item note" class:sel={open === n.id}>
-          <button class="open" onclick={() => (open = n.id)} ondblclick={() => ((renaming = n.id), (renameText = n.title))}
+          <button class="open" onclick={() => go(n.id)} ondblclick={() => ((renaming = n.id), (renameText = n.title))}
             title="{n.title} · edited {new Date(n.updated_at).toLocaleString()}">
             <Icon name="note" />
             <span class="grow ellipsis">{n.title}</span>
@@ -171,7 +188,7 @@
         <button class="btn small" onclick={saveAsNote} disabled={!text.trim()}><Icon name="save" /> Save as note</button>
       {:else}
         {#if current}<button class="btn small" onclick={() => copy(current)}><Icon name="copy" /> Copy</button>{/if}
-        <button class="btn small" onclick={() => (open = null)}><Icon name="notebook" /> Back to scratchpad</button>
+        <button class="btn small" onclick={() => go(null)}><Icon name="notebook" /> Back to scratchpad</button>
       {/if}
     </header>
     {#if status}<div class="status">{status}</div>{/if}

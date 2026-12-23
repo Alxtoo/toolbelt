@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "flyout",
+        "create": false,
         "title": "Toolbelt",
         "width": 380,
         "height": 560,
@@ -28,6 +29,7 @@
       },
       {
         "label": "main",
+        "create": false,
         "title": "Toolbelt",
         "width": 900,
         "height": 560,
@@ -39,6 +41,22 @@
         "visible": false,
         "center": true,
         "dragDropEnabled": false
+      },
+      {
+        "label": "quick",
+        "create": false,
+        "title": "Toolbelt",
+        "width": 300,
+        "height": 290,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": false,
+        "focusable": false
       }
     ],
     "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' blob: data: http://tbimg.localhost; style-src 'self' 'unsafe-inline'" }

@@ -9,7 +9,7 @@
   // colours, the blurred cover, Night, Aurora, Sunset, Ocean, Mono glass). Click on the pill or the bubble's title: that
   // page in the main window. Priority and palettes: lib/island.ts. Motion only on change or while open, none in a hidden
   // window or with reduced motion.
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from './ipc';
   import { listen } from '@tauri-apps/api/event';
   import { onMount, type Snippet } from 'svelte';
   import { copy, live, remaining, status, type Code } from '../modules/mail/types';
@@ -298,6 +298,7 @@
                 </span>
               </button>
               {#if !gone && t.state === 'fired'}
+                <button class="text-btn later pop" style:--i="2" onclick={() => invoke('timer_snooze', { id: t.id }).catch(() => {})}>Snooze 5 min</button>
                 <button class="text-btn pop" style:--i="2" onclick={() => invoke('timer_dismiss', { id: t.id })}>Dismiss</button>
               {:else if !gone && pending(t)}
                 <button class="ctl pop" style:--i="2" title="Cancel" aria-label="Cancel {name(t)}" onclick={() => invoke('timer_cancel', { id: t.id })}><Icon name="x" size={16} /></button>
@@ -573,7 +574,7 @@
   .countdown.paused { color: var(--muted); }
   .big.code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: 0.08em; color: var(--text); user-select: none; } /* copy via the button: it keeps the code out of Win+V */
   .expiry { height: 3px; border-radius: 2px; background: rgb(var(--ink) / 0.12); }
-  .expiry span { display: block; height: 100%; border-radius: 2px; background: var(--green); transition: width 1s linear; }
+  .expiry span { display: block; height: 100%; border-radius: 2px; background: var(--green); }
   .controls { flex: none; display: flex; align-items: center; gap: 2px; }
   .ctl { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 50%; background: none; color: var(--text); }
   .ctl:hover:not(:disabled) { background: rgb(var(--ink) / 0.12); }
@@ -585,6 +586,7 @@
   .controls.big .play { width: 40px; height: 40px; background: rgb(255 255 255 / 0.92); color: #0d0e1c; box-shadow: 0 4px 14px -4px rgb(0 0 0 / 0.5); }
   .controls.big .play:hover:not(:disabled) { background: #fff; }
   .text-btn { flex: none; padding: 5px 14px; border-radius: 14px; font-size: 12px; background: rgb(255 255 255 / 0.12); color: var(--red); }
+  .text-btn.later { color: inherit; }
   .text-btn:hover { background: rgb(255 255 255 / 0.18); }
   .progress { margin: -2px 2px 0; }
   .mini { display: flex; align-items: center; gap: 6px; min-width: 0; padding-top: 8px; border-top: 1px solid rgb(var(--ink) / 0.1); }

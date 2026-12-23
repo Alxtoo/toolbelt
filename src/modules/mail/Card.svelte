@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from '../../lib/ipc';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
   import Beam from '../../lib/Beam.svelte';
@@ -70,7 +70,7 @@
   .meta { color: var(--muted); font-size: var(--fs-xs); }
   .big .meta { font-size: var(--fs-sm); }
   .bar { height: 3px; border-radius: 2px; background: var(--card-sel); margin-top: 4px; }
-  .bar span { display: block; height: 100%; border-radius: 2px; background: var(--green); box-shadow: 0 0 6px color-mix(in srgb, var(--green) 35%, transparent); transition: width 1s linear; }
+  .bar span { display: block; height: 100%; border-radius: 2px; background: var(--green); box-shadow: 0 0 6px color-mix(in srgb, var(--green) 35%, transparent); }
   .msg { font-size: var(--fs-sm); color: var(--muted); }
   .failed .msg { color: var(--red); }
   .card .btn { align-self: flex-start; margin-top: 2px; }

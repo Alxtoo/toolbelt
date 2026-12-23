@@ -19,6 +19,15 @@ test('priority: alarm > code > timer > media', () => {
   assert.equal(pick([], [], null, now), null);
 });
 
+test('a repeating alarm shows in its last hour only', () => {
+  const daily = { ...timer(1, 'active', now + 3_600_001, 'wake up'), kind: 'alarm', repeat_days: 127, repeat_at: 450 };
+  assert.equal(pick([daily], [], song, now).kind, 'media');
+  assert.equal(pick([daily], [], null, now), null);
+  assert.equal(pick([daily], [], song, now + 1).long, 'wake up · 1:00:00');
+  assert.equal(pick([{ ...daily, repeat_days: 0 }], [], song, now).kind, 'timer', 'a one-shot alarm always does');
+  assert.equal(pick([{ ...daily, state: 'fired' }], [], song, now).kind, 'alarm');
+});
+
 test('stale or idle things are skipped', () => {
   assert.equal(pick([], [{ ...code, code: '' }], null, now), null, 'wiped code');
   assert.equal(pick([], [{ ...code, at: now - 11 * 60_000 }], null, now), null, 'expired code');

@@ -1,8 +1,8 @@
 //! Win32 clipboard plumbing: message-only listener window, read/write, focus + Ctrl+V.
 
 use super::Captured;
-use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::Duration;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
@@ -61,34 +61,95 @@ pub fn start_listener(listen: bool, on_capture: impl Fn(Captured) + Send + Sync 
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if msg == WM_CLIPBOARDUPDATE {
-        if let Some(cap) = read(Some(hwnd)) {
-            if let Some(cb) = ON_CAPTURE.get() {
-                cb(cap);
+    // A copy made while another app keeps the clipboard open is read a little later, not lost.
+    const RETRY: usize = 1;
+    static LEFT: AtomicU32 = AtomicU32::new(0);
+    static SEEN: AtomicU32 = AtomicU32::new(0);
+    if msg == WM_CLIPBOARDUPDATE || (msg == WM_TIMER && wp.0 == RETRY) {
+        let _ = KillTimer(Some(hwnd), RETRY);
+        if msg == WM_CLIPBOARDUPDATE {
+            LEFT.store(5, Ordering::Relaxed);
+        }
+        match read(Some(hwnd), &SEEN) {
+            Ok(Some(cap)) => {
+                if let Some(cb) = ON_CAPTURE.get() {
+                    cb(cap);
+                }
             }
+            Ok(None) => {}
+            Err(Busy) if LEFT.fetch_sub(1, Ordering::Relaxed) > 1 => {
+                SetTimer(Some(hwnd), RETRY, 200, None);
+            }
+            Err(Busy) => crate::logln!("clipboard: another app kept it open, a copy was not recorded"),
         }
         return LRESULT(0);
     }
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
-/// Another process may hold the clipboard briefly; retry a few times.
-fn open(hwnd: Option<HWND>) -> bool {
-    open_while(hwnd, &|| true)
+/// The clipboard, open for this thread; closed on drop. Our own threads take turns: they share the window, which would
+/// let them in together just the same.
+struct Opened {
+    closed: bool,
+    _turn: MutexGuard<'static, ()>, // released after the close: fields drop last
+}
+
+impl Opened {
+    fn close(mut self) -> Result<(), String> {
+        self.closed = true;
+        unsafe { CloseClipboard() }.map_err(|e| e.to_string())
+    }
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        if !self.closed {
+            let _ = unsafe { CloseClipboard() };
+        }
+    }
+}
+
+/// Another process may hold the clipboard briefly; retry a few times. Always with our window, never without one: Windows
+/// lets two programs that open the clipboard without a window in at the same time, and the second one silently cuts off
+/// the first (a copy missing from the history); what is written then would be lost too (`owner`).
+fn open() -> Option<Opened> {
+    open_while(&|| true)
 }
 
 /// `open`, giving up as soon as `live()` turns false (checked before each attempt).
-fn open_while(hwnd: Option<HWND>, live: &dyn Fn() -> bool) -> bool {
+fn open_while(live: &dyn Fn() -> bool) -> Option<Opened> {
+    static TURN: Mutex<()> = Mutex::new(());
+    let hwnd = owner(HWND_SELF.load(Ordering::SeqCst)).ok()?;
     for _ in 0..10 {
         if !live() {
-            return false;
+            return None;
         }
-        if unsafe { OpenClipboard(hwnd) }.is_ok() {
-            return true;
+        // Never a blocking lock: emptying the clipboard waits for the listener's thread, which may be here.
+        let turn = match TURN.try_lock() {
+            Ok(t) => Some(t),
+            Err(TryLockError::Poisoned(p)) => Some(p.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        };
+        if let Some(turn) = turn {
+            if unsafe { OpenClipboard(Some(hwnd)) }.is_ok() {
+                return Some(Opened { closed: false, _turn: turn });
+            }
         }
         std::thread::sleep(Duration::from_millis(15));
     }
-    false
+    None
+}
+
+/// Real clipboard, opened only, nothing written: `cargo test -- --ignored only_one_opener`
+#[test]
+#[ignore]
+fn only_one_opener() {
+    test_window();
+    let mine = open().unwrap();
+    let others = std::thread::spawn(|| (unsafe { OpenClipboard(None) }.is_ok(), open().is_some())).join().unwrap();
+    assert_eq!(others, (false, false), "neither another program nor another thread of ours");
+    mine.close().unwrap();
+    assert!(std::thread::spawn(|| open().is_some()).join().unwrap());
 }
 
 /// M5 capture caps, checked on the Win32 allocation size and the image header before anything is copied.
@@ -148,25 +209,52 @@ unsafe fn get(format: u32) -> Option<Vec<u8>> {
     get_capped(format, 4096, any)
 }
 
-/// `own`: our window; the clipboard owner is checked while it's open, so a write of ours is never captured.
-pub(super) fn read(own: Option<HWND>) -> Option<Captured> {
-    if !open(None) {
-        return None;
-    }
-    let r = unsafe { read_open(own) };
-    let _ = unsafe { CloseClipboard() };
+/// The clipboard couldn't be opened: what it holds is unknown.
+#[derive(Debug)]
+pub(super) struct Busy;
+
+/// What the clipboard holds, if it is something to record. `own`: our window; the clipboard owner is checked while it's
+/// open, so a write of ours is never captured. `seen`: the last content read (its sequence number), not read again: a
+/// retry can read a newer copy before that copy's own update arrives.
+pub(super) fn read(own: Option<HWND>, seen: &AtomicU32) -> Result<Option<Captured>, Busy> {
+    let raw = {
+        let _open = open().ok_or(Busy)?;
+        let now = sequence();
+        if now != 0 && now == seen.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let raw = unsafe { read_open(own) };
+        if raw.is_some() { // a read that failed is tried again at the next update
+            seen.store(sequence(), Ordering::Relaxed); // after: reading can make the other app render its data
+        }
+        raw
+    };
     // Image conversion happens after closing so other apps aren't blocked meanwhile.
-    match r? {
-        Raw::Done(c) => Some(c),
-        Raw::Png(png) => png_dims(&png).map(|(w, h)| Captured::Image { png, w, h }),
-        Raw::Dib(dib) => dib_to_png(&dib).map(|(png, w, h)| Captured::Image { png, w, h }),
-    }
+    Ok(match raw {
+        None => None,
+        Some(Raw::Done(c)) => Some(c),
+        Some(Raw::Png(png)) => png_dims(&png).map(|(w, h)| Captured::Image { png, w, h }),
+        Some(Raw::Dib(dib)) => dib_to_png(&dib).map(|(png, w, h)| Captured::Image { png, w, h }),
+    })
 }
 
 enum Raw {
     Done(Captured),
     Png(Vec<u8>),
     Dib(Vec<u8>),
+}
+
+/// Replaces the real clipboard's content: `cargo test -- --ignored each_copy_is_read_once`
+#[test]
+#[ignore]
+fn each_copy_is_read_once() {
+    test_window();
+    let (seen, text) = (AtomicU32::new(0), || Captured::Text { text: "TB-TEST once".into(), html: None });
+    for _ in 0..2 {
+        write(&text()).unwrap(); // the same text again is a new copy
+        assert!(matches!(read(None, &seen), Ok(Some(Captured::Text { text, .. })) if text == "TB-TEST once"));
+        assert!(matches!(read(None, &seen), Ok(None)));
+    }
 }
 
 /// CF_HTML ("Version:…StartFragment:…") -> its HTML text, NUL-terminated.
@@ -340,11 +428,8 @@ static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
 pub fn write(cap: &Captured) -> Result<u32, String> {
     let data = prepare(cap)?;
     let tag = WRITES.fetch_add(1, Ordering::SeqCst).to_le_bytes();
-    let hwnd = HWND(HWND_SELF.load(Ordering::SeqCst) as *mut _);
-    let owner = (!hwnd.is_invalid()).then_some(hwnd);
-    if !open(owner) {
-        return Err("clipboard is busy".into());
-    }
+    owner(HWND_SELF.load(Ordering::SeqCst))?;
+    let opened = open().ok_or("clipboard is busy")?;
     let r = unsafe {
         let _ = EmptyClipboard();
         data.iter().try_for_each(|(f, b, required)| match set(*f, b) {
@@ -353,14 +438,10 @@ pub fn write(cap: &Captured) -> Result<u32, String> {
         })
     };
     let _ = unsafe { set(fmt(WRITE_TAG), &tag) };
-    let _ = unsafe { CloseClipboard() };
+    drop(opened);
     r?;
-    if !open(owner) {
-        return Ok(0);
-    }
-    let seq = unsafe { (get(fmt(WRITE_TAG)).as_deref() == Some(&tag[..])).then(|| GetClipboardSequenceNumber()).unwrap_or(0) };
-    let _ = unsafe { CloseClipboard() };
-    Ok(seq)
+    let Some(_open) = open() else { return Ok(0) };
+    Ok(unsafe { (get(fmt(WRITE_TAG)).as_deref() == Some(&tag[..])).then(|| GetClipboardSequenceNumber()).unwrap_or(0) })
 }
 
 pub fn sequence() -> u32 {
@@ -401,7 +482,7 @@ pub fn paste_guard(target: isize, foreground: isize, ours: u32, now: u32) -> Res
 /// MC-5: value of the "keep out of history" formats below (any data for the Exclude one, DWORD 0 for the others).
 pub const PRIVATE_VALUE: [u8; 4] = 0u32.to_le_bytes();
 
-/// Owner window for private writes. Without one EmptyClipboard succeeds but SetClipboardData fails,
+/// Owner window for writes. Without one EmptyClipboard succeeds but SetClipboardData fails,
 /// which would lose the user's clipboard while reporting nothing useful.
 pub(super) fn owner(raw: isize) -> Result<HWND, String> {
     if raw == 0 {
@@ -417,7 +498,19 @@ pub type Nonce = [u8; 16];
 #[derive(Clone, Copy, Default)]
 pub struct PrivateWrite {
     nonce: Nonce,
-    sequence: u32,
+    seen: Seen,
+}
+
+/// What the reopen right after a private write found.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+enum Seen {
+    /// Our write, under this clipboard sequence number.
+    Ours(u32),
+    /// Another write had already replaced it.
+    Replaced,
+    /// The clipboard couldn't be reopened: the write may still be there, so its random nonce alone decides later.
+    #[default]
+    Unverified,
 }
 
 struct PrivateClipboard {
@@ -447,12 +540,44 @@ pub fn superseded(write: &PrivateWrite) -> bool {
 }
 
 fn owns_write(marker: Option<&[u8]>, sequence: u32, write: &PrivateWrite) -> bool {
-    sequence == write.sequence && is_ours(marker, &write.nonce)
+    let same = match write.seen {
+        Seen::Ours(s) => s == sequence,
+        Seen::Replaced => false,
+        Seen::Unverified => true,
+    };
+    same && is_ours(marker, &write.nonce)
+}
+
+/// Runs `look` (None: the clipboard is busy) until it answers, for about a second in all with `open`'s own retries.
+fn verify(mut look: impl FnMut() -> Option<Seen>, pause: Duration) -> Seen {
+    for i in 0..5 {
+        if i > 0 {
+            std::thread::sleep(pause);
+        }
+        if let Some(seen) = look() {
+            return seen;
+        }
+    }
+    Seen::Unverified
+}
+
+/// F5: a write whose reopen failed is still ours to clear, by its nonce; a verified one also needs its sequence.
+#[test]
+fn unverified_private_write_is_still_cleared() {
+    let nonce = [7; 16];
+    let busy = PrivateWrite { nonce, seen: verify(|| None, Duration::ZERO) };
+    assert_eq!(busy.seen, Seen::Unverified);
+    assert!(owns_write(Some(&nonce), 42, &busy), "still on the clipboard: cleared at expiry and at exit");
+    assert!(!owns_write(Some(&[8; 16]), 42, &busy), "a newer code");
+    assert!(!owns_write(None, 42, &busy), "the user's later copy");
+    let mut answers = [None, None, Some(Seen::Ours(42))].into_iter();
+    assert_eq!(verify(|| answers.next().unwrap(), Duration::ZERO), Seen::Ours(42), "retried while busy");
+    assert!(!owns_write(Some(&nonce), 0, &PrivateWrite { nonce, seen: Seen::Replaced }));
 }
 
 #[test]
 fn private_clear_requires_nonce_and_sequence() {
-    let write = PrivateWrite { nonce: [7; 16], sequence: 42 };
+    let write = PrivateWrite { nonce: [7; 16], seen: Seen::Ours(42) };
     assert!(owns_write(Some(&write.nonce), 42, &write));
     assert!(!owns_write(Some(&write.nonce), 43, &write), "a restored marker is not our write");
     assert!(!owns_write(Some(&[8; 16]), 42, &write));
@@ -461,7 +586,7 @@ fn private_clear_requires_nonce_and_sequence() {
 
 #[test]
 fn newer_private_write_supersedes() {
-    let (a, b) = (PrivateWrite { nonce: [1; 16], sequence: 1 }, PrivateWrite { nonce: [2; 16], sequence: 2 });
+    let (a, b) = (PrivateWrite { nonce: [1; 16], seen: Seen::Ours(1) }, PrivateWrite { nonce: [2; 16], seen: Seen::Ours(2) });
     let old = std::mem::replace(&mut PRIVATE_CLIPBOARD.lock().unwrap().latest, Some(b));
     let (sa, sb) = (superseded(&a), superseded(&b));
     PRIVATE_CLIPBOARD.lock().unwrap().latest = None;
@@ -477,8 +602,8 @@ pub(super) fn is_ours(marker: Option<&[u8]>, nonce: &Nonce) -> bool {
 
 /// Puts text that no clipboard history may keep (verification codes): Toolbelt's own skips it (CB-3,
 /// `excluded_from_history`), Windows skips it for Win+V and cloud sync. Flags go first, so a failure
-/// leaves the clipboard empty rather than holding an unflagged code. Returns the nonce and sequence
-/// for `clear_if_ours`. Nothing is written once `live()` is false or shutdown has begun.
+/// leaves the clipboard empty rather than holding an unflagged code. Returns what `clear_if_ours` needs
+/// to recognize this write. Nothing is written once `live()` is false or shutdown has begun.
 pub fn write_private(text: &str, live: &dyn Fn() -> bool) -> Result<PrivateWrite, String> {
     let mut state = PRIVATE_CLIPBOARD.lock().unwrap();
     if state.stopped {
@@ -487,13 +612,10 @@ pub fn write_private(text: &str, live: &dyn Fn() -> bool) -> Result<PrivateWrite
     use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
     let mut nonce: Nonce = [0; 16];
     unsafe { BCryptGenRandom(None, &mut nonce, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.ok().map_err(|e| e.to_string())?;
-    let hwnd = owner(HWND_SELF.load(Ordering::SeqCst))?;
-    if !open_while(Some(hwnd), live) {
-        return Err(if live() { "clipboard is busy" } else { "cancelled" }.into());
-    }
+    owner(HWND_SELF.load(Ordering::SeqCst))?;
+    let opened = open_while(live).ok_or_else(|| if live() { "clipboard is busy" } else { "cancelled" })?;
     // Checked again while the clipboard is open: a forget that landed during the last attempt wins.
     if !live() {
-        let _ = unsafe { CloseClipboard() };
         return Err("cancelled".into());
     }
     let r = unsafe {
@@ -505,29 +627,27 @@ pub fn write_private(text: &str, live: &dyn Fn() -> bool) -> Result<PrivateWrite
             .and_then(|_| set(fmt(MARKER), &nonce))
             .and_then(|_| set(CF_UNICODETEXT.0 as u32, &utf16z(text)))
     };
-    let closed = unsafe { CloseClipboard() }.map_err(|e| e.to_string());
-    r.and(closed)?;
+    r.and(opened.close())?;
     // CloseClipboard bumps the sequence (Windows adds the synthesized formats then), so it's read in a read-only reopen
     // that also checks our nonce is still there: a later writer cannot be mistaken for this write.
-    let sequence = if open(Some(hwnd)) {
-        let s = unsafe { is_ours(get(fmt(MARKER)).as_deref(), &nonce).then(|| GetClipboardSequenceNumber()).unwrap_or(0) };
-        let _ = unsafe { CloseClipboard() };
-        s
-    } else {
-        0
+    let look = || {
+        open().map(|_open| {
+            let ours = is_ours(unsafe { get(fmt(MARKER)) }.as_deref(), &nonce);
+            if ours { Seen::Ours(unsafe { GetClipboardSequenceNumber() }) } else { Seen::Replaced }
+        })
     };
-    let write = PrivateWrite { nonce, sequence };
+    let write = PrivateWrite { nonce, seen: verify(look, Duration::from_millis(50)) };
     state.latest = Some(write);
     Ok(write)
 }
 
-/// MC-5 expiry: empties the clipboard only if it still holds our write (same nonce and sequence), so a
+/// MC-5 expiry: empties the clipboard only if it still holds our write (same nonce and, once verified, sequence), so a
 /// later copy by the user is never wiped. Blocking (up to ~2 s if the clipboard is busy): call it off
 /// the UI thread. Ok(true) if it was cleared; Err if busy (the caller reschedules).
 pub fn clear_if_ours(write: &PrivateWrite) -> Result<bool, String> {
-    let hwnd = owner(HWND_SELF.load(Ordering::SeqCst))?;
+    owner(HWND_SELF.load(Ordering::SeqCst))?;
     for _ in 0..5 {
-        if open(Some(hwnd)) {
+        if let Some(opened) = open() {
             // Checked while the clipboard is open: nobody can write in between.
             let r = unsafe {
                 if owns_write(get(fmt(MARKER)).as_deref(), GetClipboardSequenceNumber(), write) {
@@ -536,7 +656,7 @@ pub fn clear_if_ours(write: &PrivateWrite) -> Result<bool, String> {
                     Ok(false)
                 }
             };
-            let closed = unsafe { CloseClipboard() }.map_err(|e| e.to_string());
+            let closed = opened.close();
             return r.and_then(|v| closed.map(|_| v));
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -555,17 +675,30 @@ pub(super) fn test_window() {
 
 #[cfg(test)]
 pub(super) fn read_text() -> Option<String> {
-    if !open(None) {
-        return None;
-    }
-    let b = unsafe { get_capped(CF_UNICODETEXT.0 as u32, MAX_TEXT_BYTES, any) };
-    let _ = unsafe { CloseClipboard() };
+    let b = {
+        let _open = open()?;
+        unsafe { get_capped(CF_UNICODETEXT.0 as u32, MAX_TEXT_BYTES, any) }
+    };
     let w: Vec<u16> = b?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
     Some(String::from_utf16_lossy(&w))
 }
 
 pub fn focus(hwnd: isize) {
     let _ = unsafe { SetForegroundWindow(HWND(hwnd as *mut _)) };
+}
+
+/// The keys of a paste, `(key, released)`. A Shift still held (Shift+Enter, CB-11) is released first: the window would
+/// otherwise get Ctrl+Shift+V, another command in many apps.
+fn paste_keys(held: impl Fn(VIRTUAL_KEY) -> bool) -> Vec<(VIRTUAL_KEY, bool)> {
+    let shifts = [VK_LSHIFT, VK_RSHIFT].into_iter().filter(|&k| held(k)).map(|k| (k, true));
+    shifts.chain([(VK_CONTROL, false), (VK_V, false), (VK_V, true), (VK_CONTROL, true)]).collect()
+}
+
+#[test]
+fn paste_releases_a_held_shift() {
+    let v = [(VK_CONTROL, false), (VK_V, false), (VK_V, true), (VK_CONTROL, true)];
+    assert_eq!(paste_keys(|_| false), v);
+    assert_eq!(paste_keys(|k| k == VK_RSHIFT), [&[(VK_RSHIFT, true)], &v[..]].concat());
 }
 
 pub fn send_ctrl_v() {
@@ -575,6 +708,7 @@ pub fn send_ctrl_v() {
             ki: KEYBDINPUT { wVk: vk, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() },
         },
     };
-    let inputs = [key(VK_CONTROL, false), key(VK_V, false), key(VK_V, true), key(VK_CONTROL, true)];
+    let held = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } < 0;
+    let inputs: Vec<INPUT> = paste_keys(held).into_iter().map(|(k, up)| key(k, up)).collect();
     unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
 }

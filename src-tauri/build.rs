@@ -10,6 +10,7 @@ const COMMANDS: &[&str] = &[
     "clip_list",
     "clip_detail",
     "clip_image",
+    "clip_thumb",
     "clip_delete",
     "clip_pin",
     "clip_copy",
@@ -20,14 +21,27 @@ const COMMANDS: &[&str] = &[
     "collection_delete",
     "collection_add",
     "collection_remove",
+    "quick_list",
+    "quick_copy",
+    "quick_close",
+    "snippet_list",
+    "snippet_get",
+    "snippet_save",
+    "snippet_delete",
+    "snippet_move",
+    "snippet_copy",
+    "snippet_paste",
+    "flyout_search",
     "timer_list",
     "timer_add",
+    "timer_preview",
     "timer_create",
     "timer_extend",
     "timer_pause",
     "timer_resume",
     "timer_cancel",
     "timer_dismiss",
+    "timer_snooze",
     "timer_clear",
     "mail_status",
     "mail_copy",
@@ -80,6 +94,8 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    // The names `log_frontend_error` may log (LG-1).
+    println!("cargo:rustc-env=TOOLBELT_COMMANDS={}", COMMANDS.join(","));
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(COMMANDS),
     )).expect("build Toolbelt permissions");

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../lib/ipc.ts';
 import { listen } from '@tauri-apps/api/event';
 
 export interface NowPlaying {
@@ -61,8 +61,12 @@ function follow<T>(cmd: string, event: string, cb: (v: T) => void): () => void {
   let seq = 0;
   const load = async () => {
     const n = ++seq;
-    const r = await invoke<T>(cmd);
-    if (n === seq) cb(r);
+    try {
+      const r = await invoke<T>(cmd);
+      if (n === seq) cb(r);
+    } catch {
+      // Refused while a player starts ("The device is not ready"): the last state stays until its next event.
+    }
   };
   // Both events are payload-less (every window can listen): "changed, fetch what this window may read".
   const uns = [listen(event, load), listen('flyout-shown', load)];

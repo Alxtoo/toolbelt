@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../lib/ipc';
 
 export interface Code {
   code: string; // '' once expired (wiped on the Rust side)

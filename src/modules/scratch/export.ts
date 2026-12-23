@@ -1,6 +1,6 @@
 // Scratchpad exports (SP-4), loaded on first use. Rust shows the save dialog and writes the file, so the webview never
 // names a path; HTML is rendered here by markdown.ts and passed through DOMPurify before it leaves the page.
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../lib/ipc';
 import DOMPurify from 'dompurify';
 import { htmlDocument, render, type MathMode } from './markdown';
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke } from './lib/ipc';
   import { listen } from '@tauri-apps/api/event';
   import { onMount, type ComponentProps } from 'svelte';
   import Icon from './lib/Icon.svelte';
@@ -8,6 +8,7 @@
   import { showTab } from './lib/settingsTab.svelte';
   import { enabled, type Settings as S } from './lib/types';
   import { modules } from './modules';
+  import { wanted } from './modules/scratch/wanted.svelte';
   import Overview from './Overview.svelte';
   import Settings from './Settings.svelte';
   import About from './About.svelte';
@@ -24,9 +25,10 @@
     load();
     const uns = [
       listen<string>('navigate', (e) => {
-        // "settings:<tab>" opens that Settings sub-section.
-        const [v, tab] = e.payload.split(':');
-        if (tab) showTab(tab);
+        // "settings:<tab>" opens that Settings sub-section, "scratch:<id>" that note ("scratch": the scratchpad).
+        const [v, sub] = e.payload.split(':');
+        if (v === 'scratch') wanted.note = { id: sub ? Number(sub) : null };
+        else if (sub) showTab(sub);
         view = v;
         load();
       }),
